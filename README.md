@@ -1,89 +1,218 @@
-UNIVERSITY TRACKER
-=================
+# University Tracker
 
-A desktop application planner for university and graduate program applications.
-The interface uses a blue theme and stores data locally in an Excel workbook.
+A Windows desktop application for organizing university and graduate program applications. Keep your shortlist, admission requirements, deadlines, funding options, and application progress together in a blue-themed interface built with Python and PySide6.
 
-OVERVIEW
-- Dashboard cards summarize programs, submitted or active applications, offers,
-  and actionable deadlines in the next 14 days.
-- Application pipeline counts are clickable to filter by stage.
-- Deadline center lists overdue items and deadlines in the next 60 days. Double-click
-  a row to open that program for editing.
+Your records are stored locally in an Excel workbook. You can use the application without installing Microsoft Excel, and the Windows installer includes Python and the application's dependencies.
 
-APPLICATION WORKSPACE
-- Keep university, program, admissions, funding, research, and application details
-  together in one record.
-- Search across saved details and filter by status, priority, country, degree,
-  or deadline range. Sort by recent check, deadline, university, or priority.
-- Add, edit, duplicate, and delete one or multiple programs.
-- Select up to four programs to compare key admissions, cost, funding, and fit
-  details side by side.
-- Right-click selected programs to change application status without opening the form.
+**Current version:** 1.1.0
 
-DATA TOOLS
-- Import CSV files that include Country, University, and Program Name columns.
-  Matching university/program records can be updated or skipped during import.
-- Export the currently filtered programs to UTF-8 CSV.
-- Create a dated backup copy of the Excel workbook.
-- Source and portable copies keep Excel_Sheets\universities.xlsx beside the app.
-  Installed Qt copies use %LOCALAPPDATA%\University Tracker\Excel_Sheets\universities.xlsx.
-  The workbook is written safely and grouped into sheets by country.
+## Features
 
-KEYBOARD SHORTCUTS
-- Ctrl+N: add a program
-- Ctrl+S: save the current program
-- Ctrl+F: focus shortlist search
-- Ctrl+E: export filtered programs to CSV
-- Ctrl+I: import CSV
-- Ctrl+D: duplicate the selected program
-- Delete: delete selected program(s), after confirmation
+### Dashboard
 
-RUN FROM SOURCE
-1. Install Python 3.11 or newer.
-2. Run: python -m pip install -r requirements.txt
-3. Run: python university_tracker.py
+- See totals for tracked programs, applications in progress, accepted offers, and deadlines within the next 14 days.
+- Filter your shortlist by clicking an application stage in the pipeline.
+- Review overdue and upcoming deadlines in the dashboard's deadline center.
+- Double-click a deadline entry to edit its program.
 
-BUILD THE WINDOWS EXECUTABLE
-Run build_exe.bat. The executable is created at dist\UniversityTracker.exe.
-Keep the Excel_Sheets folder beside the executable to retain existing data.
-Close universities.xlsx in Excel before saving from the app.
+### Application workspace
 
-FRESH SIDEBAR EDITION
-Run the separate redesign with: python university_tracker_v2.py
-It uses the same Excel_Sheets\universities.xlsx file and preserves the original
-program fields. The existing build_exe.bat still packages university_tracker.py.
+- Add, edit, duplicate, and delete program records.
+- Search university names, programs, requirements, notes, and other saved details.
+- Filter by country, degree level, application status, priority, and deadline range.
+- Sort by university name, earliest deadline, priority, or most recently checked.
+- Drag the divider beside the table to resize the scrollable preview, or choose **Hide preview**. The app remembers your choice.
+- Select a program and choose **View details** to read all populated fields. Click section headings to collapse them. **Read more** jumps to the first shortened field or checklist in the preview.
+- Update the status of multiple selected applications through the context menu.
+- Open a saved university website or application portal from the app.
 
-QT EDITION AND WINDOWS INSTALLER
-Run the Qt application with: python university_tracker_qt.py
-Install its build dependencies with: python -m pip install -r requirements_qt.txt
-The portable Qt executable is built by build_university_tracker_qt.bat.
+### Detailed program records
 
-To make a shareable installer, run build_university_tracker_installer.bat.
-The builder needs 64-bit Python 3.11 or newer on Windows. On the first build it
-downloads a pinned official Inno Setup compiler, checks its SHA-256, and prepares
-it in portable mode under .installer-tools. This does not install the compiler
-system-wide. It also installs the Python build dependencies if needed.
-An installed Inno Setup compiler is used when available. For an offline build,
-preinstall requirements_qt.txt and use:
-  build_university_tracker_installer.bat --skip-dependencies --compiler "C:\path\to\ISCC.exe"
+| Category | Information you can track |
+| --- | --- |
+| University | Country, city, university type, website, and international student information |
+| Program | Degree level, program name, department, specialization, teaching language, duration, intake, and application deadline |
+| Admission | GPA and scale, IELTS, TOEFL, GRE, prerequisites, required documents, recommendations, portfolio, and interview requirements |
+| Funding | Tuition and application fees, currencies, scholarships, funding amounts, tuition waivers, assistantships, stipends, and living costs |
+| Research and application | Research areas, potential supervisors, research fit, ranking, priority, application status, reminder notes, and last-checked date |
 
-The finished file is dist_installer\UniversityTracker-Setup-1.0.1.exe.
-Share this file with others. They do not need Python, Excel, or Inno Setup.
-It supports Windows 10 (1809 or newer) and Windows 11 with x64 compatibility.
-Setup installs for the current Windows user without requiring administrator
-rights, adds a Start Menu shortcut, offers a desktop shortcut, and registers
-an uninstaller in Windows Settings > Apps. After setup, the user can launch
-University Tracker from the finish page or Start Menu.
+Choose application deadlines from the calendar picker, or clear the date when a deadline has not been announced.
 
-The installer bundles the application and its dependencies, with an empty
-tracker for each user. It never copies your existing shortlist into the setup
-file. Personal workbooks are stored outside the installation folder, and are
-kept during upgrades and uninstalling. installer\QUICK_START.txt explains how
-to move an existing workbook from a portable copy.
+### Long entries and checklists
 
-For a new release, update APP_VERSION in university_tracker_qt.py and rebuild.
-The builder reads that version for the app resource and installer filename.
-Keep AppId in installer\university_tracker.iss unchanged so upgrades reuse the
-existing installation. Build files are under build_installer; setup files and
-their SHA-256 checksums are under dist_installer.
+Multiline fields grow from four to twelve lines, then scroll. Choose **Expand** above any of them to open a resizable editor with word and character counts, undo, redo, plain-text lists, and **Copy all**. Select several lines to format them together. In the editor and the read-only details window, use **A−** and **A+** to change the text size.
+
+1. Open **Admission** in an application form and choose **Checklist** next to **Required Documents** or **Bachelor's Prerequisites**.
+2. Type an item and press Enter, or choose **Add from text** to copy each distinct, nonempty line from the Text tab. The original description stays intact. Later edits to the description and checklist are independent.
+3. Select an item to rename it or enter requirements and notes. Tick the checkbox to update the progress bar.
+4. Choose **Apply** to return to the form, then **Save** to write the program to the workbook. **Cancel** in the expanded editor discards the changes made there.
+
+### Program comparison
+
+Select up to four programs and compare their admission requirements, deadlines, status, fees, scholarships, funding, and research fit. GPA scales and currencies appear alongside their related values.
+
+Click a program in **Compare → Your shortlist** to select it. Click it again to deselect it. The selection counter shows how many programs you have chosen; click **Compare selected** to display the comparison.
+
+### Data tools
+
+- Import programs from CSV, with the option to update matching records or skip duplicates.
+- Export the currently filtered shortlist to CSV.
+- Create a dated backup of the workbook.
+- Open the folder containing your data.
+- Reload records after making changes to the workbook outside the app.
+
+## Install on Windows
+
+The installer supports **Windows 10 version 1809 or newer and Windows 11**, on systems compatible with x64 applications.
+
+1. Open this repository's **Releases** page and download `UniversityTracker-Setup-<version>.exe`.
+2. Run the installer and choose the installation folder.
+3. Optionally enable the desktop shortcut.
+4. Launch **University Tracker** from the Start Menu or the installer's finish page.
+
+Installation is for the current Windows user and does not require administrator rights. Python, Excel, and Inno Setup are not required on the recipient's computer.
+
+Each user starts with an empty tracker. The installer does not include the developer's workbook or shortlist.
+
+## Run from source
+
+You need Python 3.11 or newer. From the project folder, run these commands in PowerShell:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements_qt.txt
+.\.venv\Scripts\python.exe university_tracker_qt.py
+```
+
+The requirements file includes PySide6, openpyxl, and PyInstaller. The commands above use the virtual environment directly, so activating it is optional.
+
+## First steps
+
+1. Click **Add program** and enter the required **Country**, **University**, and **Program Name** fields.
+2. Fill in the admission, funding, and research details you have collected, then save the record.
+3. Use **Applications** to search, filter, and update your shortlist.
+4. Use **Deadlines** to review outstanding application dates.
+5. Use **Compare** to evaluate up to four programs together.
+6. Create workbook backups from **Data tools** as your shortlist develops.
+
+Saved records are grouped into workbook sheets by country. The workbook is created when you first save data.
+
+## Data storage
+
+| How you run the app | Workbook location |
+| --- | --- |
+| Installed Windows app | `%LOCALAPPDATA%\University Tracker\Excel_Sheets\universities.xlsx` |
+| Portable executable | `Excel_Sheets\universities.xlsx` beside `UniversityTrackerQt.exe` |
+| Python source | `Excel_Sheets\universities.xlsx` in the project folder |
+
+Use **Data tools → Open data folder** to find the workbook used by your running copy.
+
+Version 1.1.0 reads older workbooks directly. Saving adds two columns at the end of each sheet. **Document Checklist** and **Prerequisite Checklist** store task names, notes, and completion states as JSON. Use the app to edit these columns. Earlier versions may discard them when saving, so make a backup before switching versions. Each text field and each serialized checklist must fit in one Excel cell (32,767 characters).
+
+Installed application files and personal data live in separate folders. Upgrading or uninstalling the installed app preserves your workbook. Uninstall through **Windows Settings → Apps**.
+
+Close `universities.xlsx` in Excel before saving changes from University Tracker, because an open workbook may be locked. If you edit the workbook directly, save and close it, then use **Data tools → Reload data**.
+
+For instructions on moving an existing workbook from a portable copy into an installed copy, see [the quick-start guide](installer/QUICK_START.txt).
+
+## CSV import and export
+
+An import file must contain these exact column headers and a value for each of them in every program you want to import:
+
+```csv
+Country,University,Program Name
+Italy,Example University,MSc Computer Science
+```
+
+Other supported fields can be included using the same names as the application's workbook headers. For example:
+
+```csv
+Country,University,Program Name,Degree Level,Application Status,Application Deadline,Priority
+Italy,Example University,MSc Computer Science,Master's,Researching,2027-02-15,High
+```
+
+Use `YYYY-MM-DD` for deadline dates. During import, you can choose to update or skip existing records with the same university and program name. Updates preserve columns omitted from the CSV. A blank cell in an included column clears its previous value. Exporting writes all supported fields, including checklist data, for the applications currently included by your filters.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+N` | Add a program |
+| `Ctrl+F` | Search applications, or find text in the expanded editor or reader |
+| `F3` / `Shift+F3` | Find next or previous match in the editor or reader |
+| `F11` | Toggle full screen in the editor or reader |
+| `Ctrl+I` | Import programs from CSV |
+| `Ctrl+E` | Export the filtered shortlist to CSV |
+| `Ctrl+D` | Duplicate a selected program |
+| `Delete` | Delete selected applications after confirmation |
+
+## Build the Windows application
+
+Build on Windows using 64-bit Python 3.11 or newer.
+
+### Portable executable
+
+```powershell
+.\build_university_tracker_qt.bat
+```
+
+The executable is created at:
+
+```text
+dist_qt/UniversityTrackerQt.exe
+```
+
+If a workbook exists in the source folder's `Excel_Sheets` directory, the portable builder copies it into the output folder when no output workbook already exists. For a blank portable distribution, share the executable without that data folder.
+
+### Windows installer
+
+```powershell
+.\build_university_tracker_installer.bat
+```
+
+The builder packages the app and its dependencies, then compiles an Inno Setup installer. If no compiler is available, it downloads a pinned official version, verifies its SHA-256 checksum, and prepares it in portable mode inside `.installer-tools`.
+
+The output files are:
+
+```text
+dist_installer/UniversityTracker-Setup-<version>.exe
+dist_installer/UniversityTracker-Setup-<version>.exe.sha256
+```
+
+For an offline build, install the Python requirements and provide an existing Inno Setup compiler:
+
+```powershell
+.\build_university_tracker_installer.bat --skip-dependencies --compiler "C:\path\to\ISCC.exe"
+```
+
+For a new release, update `APP_VERSION` in `university_tracker_qt.py` and rebuild. Keep the installer `AppId` unchanged so upgrades find the existing installation. Dependency license files are included in the installed application's `ThirdPartyLicenses` folder.
+
+Publish the setup executable and its checksum as GitHub Release assets. Keep generated build folders, downloaded compiler files, caches, and personal workbooks out of the source repository.
+
+## Project structure
+
+```text
+university_tracker_qt.py                  Main Qt application and workbook storage
+tracker_details.py                        Expanded editor, checklists, and reader
+requirements_qt.txt                      Python dependencies
+build_university_tracker_qt.bat           Portable executable builder
+build_university_tracker_installer.bat    Windows installer builder
+installer/
+    build_installer.py                   Packaging and compiler orchestration
+    university_tracker.iss               Installer configuration
+    installed-mode.txt                   Enables per-user storage in installed copies
+    QUICK_START.txt                      Installed application guide
+tests/
+    test_installer_storage.py            Source, portable, and installed storage checks
+    test_long_text.py                    Editing, reading, and workbook compatibility checks
+```
+
+## Tests
+
+With the Python dependencies installed, run:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+These tests use temporary workbooks and offscreen Qt windows. They cover storage locations, editing and canceling drafts, checklist persistence, reading mode, preview settings, import compatibility, and oversized entries.

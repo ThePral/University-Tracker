@@ -16,18 +16,22 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
-from PySide6.QtCore import QDate, QEvent, QObject, QSize, Qt, QTimer
+from PySide6.QtCore import QDate, QEvent, QObject, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCalendarWidget, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFileDialog,
     QAbstractItemView, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListView, QMainWindow,
     QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
     QTabWidget, QTableWidget, QTableWidgetItem, QListWidget, QListWidgetItem,
-    QTextEdit, QToolButton, QVBoxLayout, QWidget,
+    QSplitter, QTextBrowser, QTextEdit, QToolButton, QVBoxLayout, QWidget,
+)
+from tracker_details import (
+    CELL_LIMIT, CHECKLISTS, DETAIL_STYLE, ExpandedEditor, GrowingText, ProgramReader,
+    button, checklist_items, field_html, plain_label, progress,
 )
 
 APP_NAME = "University Tracker"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.1.0"
 FILE_NAME = "universities.xlsx"
 HEADERS = [
     "Country", "University", "City", "University Type", "University Website",
@@ -44,7 +48,7 @@ HEADERS = [
     "Monthly / Annual Stipend", "Stipend Currency", "Estimated Living Cost",
     "Living Cost Currency", "Other Funding Conditions", "Application Portal", "Research Areas",
     "Potential Supervisors", "Research Fit", "University Ranking", "Priority",
-    "Application Status", "Deadline Reminder", "Notes", "Last Checked",
+    "Application Status", "Deadline Reminder", "Notes", "Last Checked", *CHECKLISTS.values(),
 ]
 GROUPS = {
     "University": ["Country", "University", "City", "University Type", "University Website",
@@ -221,6 +225,17 @@ def record_key(record: dict) -> tuple[str, str, str]:
                  for field in ("University", "Program Name", "Country"))
 
 
+def validate_cells(record):
+    for name, value in record.items():
+        if isinstance(value, str) and len(value) > CELL_LIMIT:
+            raise ValueError(f"{name} exceeds Excel’s {CELL_LIMIT:,}-character limit. Please shorten it.")
+        if name in CHECKLISTS.values():
+            try:
+                checklist_items(value)
+            except ValueError as exc:
+                raise ValueError(f"Invalid {name} for {record.get('University')}. Check the checklist data.") from exc
+
+
 class UniversityStore:
     """Excel-backed storage compatible with the original tracker workbook."""
     def __init__(self):
@@ -270,8 +285,11 @@ class UniversityStore:
             sheet = workbook.create_sheet(name)
             sheet.append(HEADERS)
             for record in items:
+                validate_cells(record)
                 sheet.append([record.get(header, "") for header in HEADERS])
                 for cell in sheet[sheet.max_row]:
+                    if isinstance(cell.value, str):
+                        cell.data_type = "s"
                     cell.alignment = Alignment(vertical="top", wrap_text=True)
             for cell in sheet[1]:
                 cell.fill = PatternFill("solid", fgColor="173F6B")
@@ -385,6 +403,8 @@ class RecordDialog(QDialog):
         self.setWindowTitle("Edit application" if record else "Add a program")
         self.setMinimumSize(760, 700)
         self.fields: dict[str, QWidget] = {}
+        self.checklists = {key: (record or {}).get(key, "") for key in CHECKLISTS.values()}
+        self.check_buttons = {}
         outer = QVBoxLayout(self)
         intro = QLabel("Keep university, admissions, funding, and research details together.")
         intro.setObjectName("dialogIntro")
@@ -404,9 +424,7 @@ class RecordDialog(QDialog):
                     widget.addItems(["Yes", "No"] if name in YES_NO else OPTIONS[name])
                     widget.setEditable(False)
                 elif name in TEXT_FIELDS:
-                    widget = QTextEdit()
-                    widget.setFixedHeight(78)
-                    widget.setPlaceholderText("Add details…")
+                    widget = GrowingText(name)
                 elif name == "Application Deadline":
                     widget = DeadlinePickerWidget()
                 else:
@@ -415,7 +433,23 @@ class RecordDialog(QDialog):
                 if name == "Application Deadline":
                     widget.setObjectName("deadlineField")
                 self.fields[name] = widget
-                form.addRow(name, widget)
+                if name in TEXT_FIELDS:
+                    section = QVBoxLayout()
+                    section.setSpacing(5)
+                    tools = QHBoxLayout()
+                    if name in CHECKLISTS:
+                        self.check_buttons[name] = button("", lambda _, n=name: self.expand(n, True))
+                        tools.addWidget(self.check_buttons[name])
+                        self.update_check_button(name)
+                    tools.addStretch()
+                    expand = button("⤢  Expand", lambda _, n=name: self.expand(n))
+                    expand.setAccessibleName(f"Expand {name}")
+                    tools.addWidget(expand)
+                    section.addLayout(tools)
+                    section.addWidget(widget)
+                    form.addRow(name, section)
+                else:
+                    form.addRow(name, widget)
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setWidget(page)
@@ -427,6 +461,35 @@ class RecordDialog(QDialog):
         for header, value in (record or {}).items():
             if header in self.fields:
                 self._set_field(header, value)
+
+    def update_check_button(self, name):
+        try:
+            items = checklist_items(self.checklists[CHECKLISTS[name]])
+        except ValueError:
+            self.check_buttons[name].setText("Check data")
+            return
+        self.check_buttons[name].setText("Checklist" + (f"  ·  {progress(items)}" if items else ""))
+
+    def expand(self, name, show_checklist=False):
+        field = self.fields[name]
+        subtitle = "  ·  ".join(self.fields[key].text() for key in ("University", "Program Name")
+                                if self.fields[key].text())
+        try:
+            dialog = ExpandedEditor(self, name, subtitle, field.toPlainText(), self.checklists.get(CHECKLISTS.get(name)))
+        except ValueError:
+            QMessageBox.warning(self, "Checklist unavailable", "Check the checklist column in the workbook.")
+            return
+        if show_checklist:
+            dialog.tabs.setCurrentIndex(1)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            if field.toPlainText() != dialog.text.toPlainText():
+                field.selectAll()
+                field.insertPlainText(dialog.text.toPlainText())
+            if name in CHECKLISTS:
+                self.checklists[CHECKLISTS[name]] = dialog.raw
+                self.update_check_button(name)
+        dialog.deleteLater()
+        field.setFocus()
 
     def _set_field(self, name: str, value):
         widget = self.fields[name]
@@ -443,9 +506,8 @@ class RecordDialog(QDialog):
             widget.setText(value)
 
     def values(self) -> dict:
-        result = {}
-        for header in HEADERS:
-            widget = self.fields[header]
+        result = self.checklists.copy()
+        for header, widget in self.fields.items():
             if header == "Application Deadline":
                 result[header] = widget.value()
             elif isinstance(widget, QComboBox):
@@ -462,6 +524,11 @@ class RecordDialog(QDialog):
         if missing:
             QMessageBox.warning(self, "Required information", "Please fill in: " + ", ".join(missing))
             self.fields[missing[0]].setFocus()
+            return
+        try:
+            validate_cells(values)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Check the program details", str(exc))
             return
         self.accept()
 
@@ -629,8 +696,10 @@ class TrackerWindow(QMainWindow):
             filter_layout.addWidget(widget, 1, column)
             widget.currentTextChanged.connect(self._debounce_refresh)
         layout.addWidget(filters)
-        split = QHBoxLayout()
-        split.setSpacing(14)
+        self.preferences = QSettings(APP_NAME, "Workspace")
+        split = self.application_split = QSplitter(Qt.Orientation.Horizontal)
+        split.setHandleWidth(14)
+        split.setChildrenCollapsible(False)
         table_panel = QFrame()
         table_panel.setObjectName("panel")
         table_layout = QVBoxLayout(table_panel)
@@ -644,41 +713,64 @@ class TrackerWindow(QMainWindow):
         self.application_table.customContextMenuRequested.connect(self._application_context_menu)
         table_layout.addWidget(self.application_table, 1)
         actions = QHBoxLayout()
+        self.view_button = button("View details", self.view_details, "secondaryButton")
+        actions.addWidget(self.view_button)
         for label, callback, kind in (("＋ New", self.add_record, "primaryButton"),
                                       ("Edit", self.edit_record, "secondaryButton"),
                                       ("Duplicate", self.duplicate_record, "secondaryButton"),
                                       ("Delete", self.delete_records, "dangerButton")):
-            button = QPushButton(label)
-            button.setObjectName(kind)
-            button.clicked.connect(callback)
-            actions.addWidget(button)
+            actions.addWidget(button(label, callback, kind))
         actions.addStretch(1)
         table_layout.addLayout(actions)
-        split.addWidget(table_panel, 3)
-        detail = QFrame()
+        split.addWidget(table_panel)
+        self.preview_toggle = button("Hide preview", self.toggle_preview)
+        filter_layout.addWidget(self.preview_toggle, 0, 5)
+        detail = self.preview = QFrame()
         detail.setObjectName("panel")
         detail.setMinimumWidth(245)
-        detail.setMaximumWidth(330)
         detail_layout = QVBoxLayout(detail)
         detail_layout.setContentsMargins(20, 18, 20, 18)
-        detail_layout.addWidget(self._section_title("Program details", "Select an application"))
-        self.detail_title = QLabel("Nothing selected")
-        self.detail_title.setObjectName("detailTitle")
-        self.detail_subtitle = QLabel("Choose a row to preview its key information.")
-        self.detail_subtitle.setWordWrap(True)
-        self.detail_body = QLabel("")
+        self.detail_title = plain_label("Nothing selected", "detailTitle")
+        self.detail_subtitle = plain_label("Choose a row to preview its key information.", "detailSubtitle")
+        self.detail_body = QTextBrowser()
         self.detail_body.setObjectName("detailBody")
-        self.detail_body.setWordWrap(True)
-        self.detail_body.setAlignment(Qt.AlignmentFlag.AlignTop)
         detail_layout.addWidget(self.detail_title)
         detail_layout.addWidget(self.detail_subtitle)
         detail_layout.addWidget(self.detail_body, 1)
+        self.read_more = button("Read more", lambda: self.view_details(self.preview_field), "primaryButton")
+        detail_layout.addWidget(self.read_more)
         open_link = QPushButton("Open university / portal ↗")
         open_link.setObjectName("secondaryButton")
         open_link.clicked.connect(self.open_website)
         detail_layout.addWidget(open_link)
         split.addWidget(detail)
-        layout.addLayout(split, 1)
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 0)
+        split.setSizes([1000, self.preferences.value("previewWidth", 320, type=int)])
+        split.splitterMoved.connect(self.remember_preview)
+        layout.addWidget(split, 1)
+        if self.preferences.value("previewHidden", False, type=bool):
+            self.toggle_preview()
+
+    def remember_preview(self):
+        if not self.preview.isHidden():
+            self.preferences.setValue("previewWidth", self.application_split.sizes()[1])
+
+    def toggle_preview(self):
+        hide = not self.preview.isHidden()
+        self.preview.setHidden(hide)
+        self.preview_toggle.setText("Show preview" if hide else "Hide preview")
+        self.preferences.setValue("previewHidden", hide)
+
+    def view_details(self, focus_field=None):
+        pairs = self._selected_pairs()
+        if len(pairs) != 1:
+            return
+        index, record = pairs[0]
+        dialog = ProgramReader(self, record, GROUPS, focus_field)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._edit_index(index)
+        dialog.deleteLater()
 
     def _build_deadlines(self, layout):
         intro = QLabel("Deadlines that need attention, sorted from soonest to latest.")
@@ -957,6 +1049,8 @@ class TrackerWindow(QMainWindow):
 
     def _selection_changed(self):
         pairs = self._selected_pairs()
+        self.view_button.setEnabled(len(pairs) == 1)
+        self.read_more.setVisible(len(pairs) == 1)
         if len(pairs) != 1:
             self.detail_title.setText(f"{len(pairs)} programs selected" if pairs else "Nothing selected")
             self.detail_subtitle.setText("Select one row to preview its key information." if len(pairs) != 1 else "Bulk actions are available below the list.")
@@ -965,9 +1059,27 @@ class TrackerWindow(QMainWindow):
         record = pairs[0][1]
         self.detail_title.setText(record.get("University") or "University")
         self.detail_subtitle.setText(record.get("Program Name") or "Program")
-        fields = ["Country", "City", "Degree Level", "Application Status", "Priority", "Application Deadline",
+        fields = ["Application Deadline", "Required Documents", "Bachelor's Prerequisites", "Notes",
+                  "Country", "City", "Degree Level", "Application Status", "Priority",
                   "Minimum GPA", "IELTS Requirement", "Tuition Fee", "Scholarship Name", "Research Fit"]
-        self.detail_body.setText("\n\n".join(f"{field.upper()}\n{record.get(field) or '—'}" for field in fields))
+        sections = []
+        self.preview_field = None
+        for name in fields:
+            value = record.get(name, "")
+            if len(value) > 160:
+                value = value[:160].rstrip() + "…"
+                self.preview_field = self.preview_field or name
+            if name in CHECKLISTS:
+                try:
+                    items = checklist_items(record.get(CHECKLISTS[name]))
+                    if items:
+                        value = (progress(items) + "\n" + value).strip()
+                        self.preview_field = self.preview_field or name
+                except ValueError:
+                    value = "Check workbook checklist data\n" + value
+            if value:
+                sections.append(field_html(name, value))
+        self.detail_body.setHtml("".join(sections))
 
     def refresh_dashboard(self):
         records = self.store.records
@@ -1132,6 +1244,8 @@ class TrackerWindow(QMainWindow):
 
     def _application_context_menu(self, position):
         menu = QMenu(self)
+        view_action = menu.addAction("View details")
+        view_action.setEnabled(len(self._selected_pairs()) == 1)
         edit_action = menu.addAction("Edit selected")
         duplicate_action = menu.addAction("Duplicate selected")
         menu.addSeparator()
@@ -1140,7 +1254,9 @@ class TrackerWindow(QMainWindow):
         menu.addSeparator()
         delete_action = menu.addAction("Delete selected")
         chosen = menu.exec(self.application_table.viewport().mapToGlobal(position))
-        if chosen == edit_action:
+        if chosen == view_action:
+            self.view_details()
+        elif chosen == edit_action:
             self.edit_record()
         elif chosen == duplicate_action:
             self.duplicate_record()
@@ -1280,8 +1396,9 @@ class TrackerWindow(QMainWindow):
                 raise ValueError("CSV must contain Country, University, and Program Name columns.")
             imported = []
             for row in reader:
-                item = {header: text_value(row.get(header)) for header in HEADERS}
+                item = {header: text_value(row.get(header)) for header in HEADERS if header in row}
                 if item["Country"] and item["University"] and item["Program Name"]:
+                    validate_cells(item)
                     imported.append(item)
             if not imported:
                 QMessageBox.information(self, "Nothing to import", "No complete program rows were found.")
@@ -1300,7 +1417,7 @@ class TrackerWindow(QMainWindow):
                         skipped += 1
                 else:
                     by_key[key] = len(self.store.records)
-                    self.store.records.append(item)
+                    self.store.records.append({header: item.get(header, "") for header in HEADERS})
                     added += 1
             if added or updated:
                 self._save_refresh(f"Imported {added} new, updated {updated}, skipped {skipped}")
@@ -1425,7 +1542,9 @@ QTabBar::tab { color: #59718A; background: #EEF4FB; border: 0; padding: 9px 15px
 QTabBar::tab:selected { color: white; background: #2563EB; border-radius: 5px; }
 QLabel#dialogIntro { color: #71839A; padding: 4px; }
 QLabel#detailTitle, QLabel#toolTitle { color: #173F6B; font-size: 13pt; font-weight: 700; }
-QLabel#detailBody { color: #344F69; padding-top: 8px; }
+QTextBrowser#detailBody { color: #344F69; padding: 0; border: none; background: white; }
+QFrame#panel QLabel#detailTitle { background: transparent; }
+QPushButton#secondaryButton:disabled { color: #647B94; background: #F1F5FA; }
 QLabel#pathNote { color: #71839A; background: #EAF2FC; border-radius: 7px; padding: 12px; }
 QStatusBar { background: #F3F7FC; color: #71839A; border-top: 1px solid #E2EAF3; }
 QScrollArea { border: 0; }
@@ -1446,7 +1565,7 @@ QMenu::item { padding: 9px 28px 9px 12px; margin: 2px; border-radius: 6px; }
 QMenu::item:selected { background: #EAF2FC; color: #173F6B; }
 QMenu::separator { height: 1px; background: #E8EEF5; margin: 5px 8px; }
 QMenu::item:disabled { color: #AAB7C5; }
-"""
+""" + DETAIL_STYLE
 
 
 def main():

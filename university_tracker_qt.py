@@ -16,7 +16,7 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
-from PySide6.QtCore import QDate, QEvent, QObject, QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QDate, QEvent, QObject, QPropertyAnimation, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCalendarWidget, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFileDialog,
@@ -25,13 +25,18 @@ from PySide6.QtWidgets import (
     QTabWidget, QTableWidget, QTableWidgetItem, QListWidget, QListWidgetItem,
     QSplitter, QTextBrowser, QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
+from tracker_workspace import ColumnLayout, DARK_STYLE, Distribution, QuickSearch, WORKSPACE_STYLE, icon
 from tracker_details import (
     CELL_LIMIT, CHECKLISTS, DETAIL_STYLE, ExpandedEditor, GrowingText, ProgramReader,
-    button, checklist_items, field_html, plain_label, progress,
+    button, checklist_items, field_html, is_dark, plain_label, progress,
 )
 
 APP_NAME = "University Tracker"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
+FLAGS = ("Favorite", "Pinned")
+TRASH_SHEET = "_TrackerRecycleBin"
+DELETED = "Deleted at"
+BACKUP_OPTIONS = ("Every save", "Once a day", "Off")
 FILE_NAME = "universities.xlsx"
 HEADERS = [
     "Country", "University", "City", "University Type", "University Website",
@@ -48,7 +53,7 @@ HEADERS = [
     "Monthly / Annual Stipend", "Stipend Currency", "Estimated Living Cost",
     "Living Cost Currency", "Other Funding Conditions", "Application Portal", "Research Areas",
     "Potential Supervisors", "Research Fit", "University Ranking", "Priority",
-    "Application Status", "Deadline Reminder", "Notes", "Last Checked", *CHECKLISTS.values(),
+    "Application Status", "Deadline Reminder", "Notes", "Last Checked", *CHECKLISTS.values(), *FLAGS,
 ]
 GROUPS = {
     "University": ["Country", "University", "City", "University Type", "University Website",
@@ -135,13 +140,21 @@ class ElegantComboBox(QComboBox):
         self.set_popup_theme()
         self.arrow_button.raise_()
 
+    def showPopup(self):
+        self.set_popup_theme()
+        super().showPopup()
+
     def set_popup_theme(self, accent="#2563EB", hover="#F0F6FE", selected="#DCEBFF",
                         text="#24425F", arrow="#60778F"):
+        base, border = "#FFFFFF", "#C9D9EA"
+        if is_dark(self):
+            base, border = "#132338", "#405A78"
+            hover, selected, text, arrow = "#223B58", "#315994", "#E3EDFF", "#B3C9E3"
         self.arrow_button.setIcon(chevron_icon(arrow))
         self.view().setStyleSheet(f"""
             QListView {{
-                color: {text}; background: #FFFFFF;
-                border: 1px solid #C9D9EA; border-radius: 10px;
+                color: {text}; background: {base};
+                border: 1px solid {border}; border-radius: 10px;
                 padding: 6px; outline: 0;
             }}
             QListView::item {{
@@ -242,38 +255,114 @@ class UniversityStore:
         self.folder = data_root() / "Excel_Sheets"
         self.folder.mkdir(parents=True, exist_ok=True)
         self.path = self.folder / FILE_NAME
-        self.records: list[dict] = []
+        self.backups = self.folder / "Backups"
+        self.frequency = BACKUP_OPTIONS[0]
+        self.retention = 10
         self.load()
 
     def load(self):
-        self.records = []
-        if not self.path.exists():
-            return
-        try:
-            workbook = load_workbook(self.path, data_only=True, read_only=True)
-            for sheet in workbook.worksheets:
-                if sheet.max_row < 2:
-                    continue
-                headers = [cell.value for cell in sheet[1]]
-                index = {header: i for i, header in enumerate(headers) if header}
-                for row in sheet.iter_rows(min_row=2, values_only=True):
-                    if not any(text_value(value) for value in row):
-                        continue
-                    item = {header: "" for header in HEADERS}
-                    for header in HEADERS:
-                        if header in index and index[header] < len(row):
-                            item[header] = text_value(row[index[header]])
-                    self.records.append(item)
-            workbook.close()
-        except Exception as exc:
-            raise RuntimeError(f"Could not read {self.path}\n\n{exc}") from exc
+        self.records, self.trash = self.read(self.path) if self.path.exists() else ([], [])
+        self.remember()
 
-    def save(self):
+    def remember(self):
+        self.saved = ([r.copy() for r in self.records], [r.copy() for r in self.trash])
+
+    def rollback(self):
+        records, trash = self.saved
+        self.records = [r.copy() for r in records]
+        self.trash = [r.copy() for r in trash]
+
+    @staticmethod
+    def read(path, *, require_tracker=False):
+        records, trash = [], []
+        recognized = False
+        workbook = load_workbook(path, data_only=True, read_only=True)
+        try:
+            for sheet in workbook.worksheets:
+                index = {cell.value: i for i, cell in enumerate(sheet[1]) if cell.value}
+                if {"Country", "University", "Program Name"} <= index.keys():
+                    recognized = True
+                elif require_tracker:
+                    raise ValueError("The selected file is not a University Tracker workbook.")
+                deleted = sheet.title == TRASH_SHEET and DELETED in index
+                fields = [*HEADERS, DELETED] if deleted else HEADERS
+                for row in sheet.iter_rows(min_row=2, values_only=True):
+                    item = {h: text_value(row[index[h]]) if h in index and index[h] < len(row) else ""
+                            for h in fields}
+                    if any(item.values()):
+                        (trash if deleted else records).append(item)
+            if require_tracker and not recognized:
+                raise ValueError("The selected backup contains no tracker sheets.")
+            return records, trash
+        finally:
+            workbook.close()
+
+    def snapshots(self):
+        snapshots = []
+        for path in self.backups.glob("auto_*.xlsx"):
+            if not path.is_file() or not re.fullmatch(r"auto_\d{8}_\d{6}_\d{6}\.xlsx", path.name):
+                continue
+            try:
+                datetime.strptime(path.stem, "auto_%Y%m%d_%H%M%S_%f")
+            except ValueError:
+                continue
+            snapshots.append(path)
+        return sorted(snapshots, reverse=True)
+
+    def snapshot(self, force=False):
+        if not self.path.exists() or (self.frequency == "Off" and not force):
+            return
+        now = datetime.now()
+        previous = self.snapshots()
+        if (not force and self.frequency == "Once a day" and previous
+                and previous[0].name.startswith(now.strftime("auto_%Y%m%d_"))):
+            return
+        self.backups.mkdir(exist_ok=True)
+        target = self.backups / now.strftime("auto_%Y%m%d_%H%M%S_%f.xlsx")
+        with tempfile.NamedTemporaryFile(dir=self.backups, delete=False) as tmp:
+            pending = Path(tmp.name)
+        try:
+            shutil.copyfile(self.path, pending)
+            os.replace(pending, target)
+        finally:
+            pending.unlink(missing_ok=True)
+        return previous[max(1, self.retention) - 1:]
+
+    def restore_snapshot(self, path):
+        if path not in self.snapshots():
+            raise ValueError("Choose an existing automatic backup.")
+        records, trash = self.read(path, require_tracker=True)
+        self.records, self.trash = records, trash
+        try:
+            self.save(force_backup=True)
+        except Exception:
+            self.rollback()
+            raise
+
+    def discard(self, indexes):
+        stamp = datetime.now().isoformat(sep=" ", timespec="seconds")
+        self.trash.extend({**r, DELETED: stamp} for i, r in enumerate(self.records) if i in indexes)
+        self.records = [r for i, r in enumerate(self.records) if i not in indexes]
+
+    def recover(self, indexes):
+        existing = {record_key(r) for r in self.records}
+        recovered = set()
+        for i, record in enumerate(self.trash):
+            if i in indexes and record_key(record) not in existing:
+                self.records.append({k: v for k, v in record.items() if k != DELETED})
+                existing.add(record_key(record))
+                recovered.add(i)
+        self.trash = [r for i, r in enumerate(self.trash) if i not in recovered]
+        return len(recovered)
+
+    def save(self, force_backup=False):
         workbook = Workbook()
         workbook.remove(workbook.active)
         grouped: dict[str, tuple[str, list[dict]]] = {}
         for record in self.records:
             base = safe_sheet_name(record.get("Country", "Unknown"))
+            if base.casefold() == TRASH_SHEET.casefold():
+                base += "_country"
             candidate, suffix = base, 2
             while candidate.casefold() in grouped and grouped[candidate.casefold()][0] != candidate:
                 candidate = f"{base[:27]}_{suffix}"
@@ -281,12 +370,18 @@ class UniversityStore:
             grouped.setdefault(candidate.casefold(), (candidate, []))[1].append(record)
         if not grouped:
             grouped["universities"] = ("Universities", [])
+        if self.trash:
+            grouped[TRASH_SHEET.casefold()] = (TRASH_SHEET, self.trash)
         for name, items in grouped.values():
             sheet = workbook.create_sheet(name)
-            sheet.append(HEADERS)
+            fields = HEADERS
+            if name == TRASH_SHEET:
+                sheet.sheet_state = "hidden"
+                fields = [*HEADERS, DELETED]
+            sheet.append(fields)
             for record in items:
                 validate_cells(record)
-                sheet.append([record.get(header, "") for header in HEADERS])
+                sheet.append([record.get(header, "") for header in fields])
                 for cell in sheet[sheet.max_row]:
                     if isinstance(cell.value, str):
                         cell.data_type = "s"
@@ -296,21 +391,29 @@ class UniversityStore:
                 cell.font = Font(color="FFFFFF", bold=True)
                 cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
             sheet.freeze_panes = "A2"
-            sheet.auto_filter.ref = f"A1:{get_column_letter(len(HEADERS))}{max(sheet.max_row, 1)}"
+            sheet.auto_filter.ref = f"A1:{get_column_letter(len(fields))}{max(sheet.max_row, 1)}"
             sheet.row_dimensions[1].height = 34
-            for col, header in enumerate(HEADERS, 1):
+            for col, header in enumerate(fields, 1):
                 sheet.column_dimensions[get_column_letter(col)].width = min(max(len(header) + 3, 14), 30)
         temp_path = None
         try:
             with tempfile.NamedTemporaryFile(prefix="universities_", suffix=".xlsx", dir=self.folder, delete=False) as temp:
                 temp_path = Path(temp.name)
             workbook.save(temp_path)
+            expired = self.snapshot(force_backup)
             os.replace(temp_path, self.path)
+            self.remember()
         except PermissionError as exc:
-            raise RuntimeError("The workbook is open or locked. Close universities.xlsx and try again.") from exc
+            raise RuntimeError("Could not write the workbook or backup. Close Excel and check folder permissions.") from exc
         finally:
             if temp_path and temp_path.exists():
                 temp_path.unlink(missing_ok=True)
+        for path in expired or ():
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                # The workbook has committed. Retry locked backups on the next rotation.
+                continue
 
 
 class DeadlineCalendarFilter(QObject):
@@ -401,8 +504,10 @@ class RecordDialog(QDialog):
     def __init__(self, parent, record: dict | None = None):
         super().__init__(parent)
         self.setWindowTitle("Edit application" if record else "Add a program")
-        self.setMinimumSize(760, 700)
+        self.setMinimumSize(760, 540)
+        self.resize(840, 700)
         self.fields: dict[str, QWidget] = {}
+        self.flags = {key: (record or {}).get(key, "") for key in FLAGS}
         self.checklists = {key: (record or {}).get(key, "") for key in CHECKLISTS.values()}
         self.check_buttons = {}
         outer = QVBoxLayout(self)
@@ -442,7 +547,8 @@ class RecordDialog(QDialog):
                         tools.addWidget(self.check_buttons[name])
                         self.update_check_button(name)
                     tools.addStretch()
-                    expand = button("⤢  Expand", lambda _, n=name: self.expand(n))
+                    expand = button(" Expand", lambda _, n=name: self.expand(n))
+                    expand.setIcon(icon("expand"))
                     expand.setAccessibleName(f"Expand {name}")
                     tools.addWidget(expand)
                     section.addLayout(tools)
@@ -506,7 +612,7 @@ class RecordDialog(QDialog):
             widget.setText(value)
 
     def values(self) -> dict:
-        result = self.checklists.copy()
+        result = {**self.flags, **self.checklists}
         for header, widget in self.fields.items():
             if header == "Application Deadline":
                 result[header] = widget.value()
@@ -536,17 +642,25 @@ class RecordDialog(QDialog):
 class TrackerWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+        self.preferences = QSettings(APP_NAME, "Workspace")
         self.store = UniversityStore()
+        self.store.frequency = self.preferences.value("backupFrequency", BACKUP_OPTIONS[0])
+        self.store.retention = self.preferences.value("backupCount", 10, type=int)
+        self.columns = {}
+        self.dark = False
         self.filtered: list[tuple[int, dict]] = []
         self.current_page = "Dashboard"
         self.setWindowTitle(APP_NAME)
-        self.setMinimumSize(1120, 740)
+        self.setMinimumSize(1100, 680)
         self.resize(1510, 960)
-        self.setStyleSheet(STYLESHEET)
+        self.setWindowIcon(icon("cap", "#347BF2"))
         self._build_shell()
         self._build_pages()
         self._install_shortcuts()
+        self.apply_theme()
+        QApplication.styleHints().colorSchemeChanged.connect(self.apply_theme)
         self.refresh_all()
+        self.navigate("Dashboard")
         self.statusBar().showMessage(f"Ready · workbook: {self.store.path}")
 
     def _build_shell(self):
@@ -554,35 +668,48 @@ class TrackerWindow(QMainWindow):
         shell_layout = QHBoxLayout(shell)
         shell_layout.setContentsMargins(0, 0, 0, 0)
         shell_layout.setSpacing(0)
-        sidebar = QFrame()
+        sidebar = self.sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(238)
         side = QVBoxLayout(sidebar)
-        side.setContentsMargins(18, 24, 18, 18)
+        side.setContentsMargins(12, 22, 12, 18)
         side.setSpacing(8)
-        brand = QLabel("◈  UNI TRACKER")
-        brand.setObjectName("brand")
-        side.addWidget(brand)
-        tagline = QLabel("APPLICATION PLANNER")
-        tagline.setObjectName("sideTagline")
-        side.addWidget(tagline)
-        side.addSpacing(25)
+        brand_row = QHBoxLayout()
+        self.brand = QLabel("UNI TRACKER")
+        self.brand.setObjectName("brand")
+        brand_row.addWidget(self.brand, 1)
+        self.collapse = button("", self.toggle_sidebar, "sidebarToggle")
+        self.collapse.setIcon(icon("sidebar", "#FFFFFF"))
+        self.collapse.setIconSize(QSize(20, 20))
+        brand_row.addWidget(self.collapse)
+        side.addLayout(brand_row)
+        self.tagline = QLabel("APPLICATION PLANNER")
+        self.tagline.setObjectName("sideTagline")
+        side.addWidget(self.tagline)
+        side.addSpacing(18)
         self.nav_buttons = {}
-        for name, icon in (("Dashboard", "▦"), ("Applications", "▤"), ("Deadlines", "◷"),
-                           ("Compare", "⇄"), ("Data tools", "⚙")):
-            button = QPushButton(f"{icon}    {name}")
-            button.setObjectName("navButton")
-            button.setCheckable(True)
-            button.clicked.connect(lambda checked=False, page=name: self.navigate(page))
-            self.nav_buttons[name] = button
-            side.addWidget(button)
+        for name in ("Dashboard", "Applications", "Deadlines", "Compare", "Data tools", "Recycle bin", "Settings"):
+            if name == "Data tools":
+                side.addSpacing(12)
+            nav = button("", lambda _, page=name: self.navigate(page), "navButton")
+            nav.setCheckable(True)
+            nav.setIcon(icon(name, "#E1EDFF"))
+            nav.setIconSize(QSize(20, 20))
+            nav.setAccessibleName(name)
+            nav.setToolTip(name)
+            self.nav_buttons[name] = nav
+            side.addWidget(nav)
         side.addStretch(1)
-        self.sidebar_count = QLabel("0 PROGRAMS TRACKED")
+        self.sidebar_count = QLabel()
         self.sidebar_count.setObjectName("sidebarCount")
         side.addWidget(self.sidebar_count)
-        sidebar_note = QLabel("Your data stays on this device.")
-        sidebar_note.setObjectName("sidebarFootnote")
-        side.addWidget(sidebar_note)
+        self.sidebar_note = QLabel("Your data stays on this device.")
+        self.sidebar_note.setObjectName("sidebarFootnote")
+        side.addWidget(self.sidebar_note)
+        self.slide = QPropertyAnimation(sidebar, b"maximumWidth", self)
+        self.slide.setDuration(160)
+        self.slide.finished.connect(self.finish_sidebar)
+        self.compact = self.preferences.value("compactSidebar", False, type=bool)
+        self.finish_sidebar()
         shell_layout.addWidget(sidebar)
         content = QWidget()
         content_layout = QVBoxLayout(content)
@@ -592,13 +719,17 @@ class TrackerWindow(QMainWindow):
         title_col = QVBoxLayout()
         self.page_title = QLabel("Dashboard")
         self.page_title.setObjectName("pageTitle")
-        self.page_subtitle = QLabel("Your university application command center")
+        self.page_subtitle = QLabel()
         self.page_subtitle.setObjectName("pageSubtitle")
         title_col.addWidget(self.page_title)
         title_col.addWidget(self.page_subtitle)
         header.addLayout(title_col)
         header.addStretch(1)
-        self.quick_add = QPushButton("＋  Add program")
+        search_action = button(" Search   Ctrl+K", self.quick_search, "secondaryButton")
+        search_action.setIcon(icon("search"))
+        header.addWidget(search_action)
+        self.quick_add = QPushButton(" Add program")
+        self.quick_add.setIcon(icon("plus", "#FFFFFF"))
         self.quick_add.setObjectName("primaryButton")
         self.quick_add.clicked.connect(self.add_record)
         header.addWidget(self.quick_add)
@@ -608,9 +739,234 @@ class TrackerWindow(QMainWindow):
         shell_layout.addWidget(content, 1)
         self.setCentralWidget(shell)
 
+    def toggle_sidebar(self):
+        self.compact = not self.compact
+        self.preferences.setValue("compactSidebar", self.compact)
+        self.slide.stop()
+        self.slide.setStartValue(self.sidebar.width())
+        self.sidebar.setMinimumWidth(76)
+        self.sidebar_labels(True)
+        self.slide.setEndValue(76 if self.compact else 230)
+        self.slide.start()
+
+    def sidebar_labels(self, compact):
+        for widget in (self.brand, self.tagline, self.sidebar_count, self.sidebar_note):
+            widget.setVisible(not compact)
+        for name, nav in self.nav_buttons.items():
+            nav.setText("" if compact else "   " + name)
+            nav.setProperty("compact", compact)
+            nav.style().unpolish(nav)
+            nav.style().polish(nav)
+
+    def finish_sidebar(self):
+        self.sidebar.setFixedWidth(76 if self.compact else 230)
+        self.sidebar_labels(self.compact)
+        label = "Expand sidebar" if self.compact else "Collapse sidebar"
+        self.collapse.setToolTip(label)
+        self.collapse.setAccessibleName(label)
+
+    def quick_search(self):
+        dialog = QuickSearch(self, self.store.records, self.pages)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            if isinstance(dialog.choice, str):
+                self.navigate(dialog.choice)
+            else:
+                index = dialog.choice
+                reader = ProgramReader(self, self.store.records[index], GROUPS)
+                if reader.exec() == QDialog.DialogCode.Accepted:
+                    self._edit_index(index)
+                reader.deleteLater()
+        dialog.deleteLater()
+
+    def toggle_flag(self, name):
+        pairs = self._selected_pairs()
+        if not pairs:
+            return
+        indexes = {i for i, _ in pairs}
+        value = "" if all(r.get(name) == "Yes" for _, r in pairs) else "Yes"
+        for _, record in pairs:
+            record[name] = value
+        if self._save_refresh(f"Updated {len(pairs)} program(s)"):
+            selection = self.application_table.selectionModel()
+            for row, (index, _) in enumerate(self.filtered):
+                if index in indexes:
+                    selection.select(self.application_table.model().index(row, 0),
+                                     selection.SelectionFlag.Select | selection.SelectionFlag.Rows)
+
+    def _build_bin(self, layout):
+        self.bin_table = self._table(["UNIVERSITY", "PROGRAM", "COUNTRY", "DELETED"])
+        self.bin_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.columns[self.bin_table] = ColumnLayout(self.bin_table, self.preferences, "bin")
+        self.bin_hint = plain_label("", "hint")
+        layout.addWidget(self.bin_hint)
+        layout.addWidget(self.bin_table, 1)
+        actions = QHBoxLayout()
+        self.recover_button = button(" Restore selected", self.restore_deleted, "primaryButton")
+        self.recover_button.setIcon(icon("restore", "#FFFFFF"))
+        self.purge_button = button("Delete permanently", self.purge_deleted, "dangerButton")
+        self.bin_table.itemSelectionChanged.connect(self.bin_selection)
+        actions.addWidget(self.recover_button)
+        actions.addStretch()
+        actions.addWidget(self.purge_button)
+        layout.addLayout(actions)
+
+    def refresh_bin(self):
+        rows = [([r.get(key, "") for key in ("University", "Program Name", "Country", DELETED)], i)
+                for i, r in reversed(list(enumerate(self.store.trash)))]
+        self.bin_table.clearSelection()
+        self._fill_table(self.bin_table, rows)
+        self.bin_hint.setText(f"{len(rows)} deleted program(s) · Select rows to restore. Backups may contain earlier copies."
+                              if rows else "Your recycle bin is empty. Deleted programs will appear here.")
+        self.bin_selection()
+
+    def bin_selection(self):
+        indexes = {self.bin_table.item(i.row(), 0).data(Qt.ItemDataRole.UserRole)
+                   for i in self.bin_table.selectionModel().selectedRows()}
+        self.recover_button.setEnabled(bool(indexes))
+        self.purge_button.setEnabled(bool(indexes))
+        return indexes
+
+    def restore_deleted(self):
+        indexes = self.bin_selection()
+        count = self.store.recover(indexes)
+        if count and not self._save_refresh(f"Restored {count} program(s)"):
+            return
+        if count < len(indexes):
+            QMessageBox.information(self, "Matching programs", "Some programs have the same university, "
+                                    "program and country as an active record. They stayed in the recycle bin.")
+
+    def purge_deleted(self):
+        indexes = self.bin_selection()
+        if not indexes:
+            return
+        if QMessageBox.question(self, "Permanently delete programs",
+                                f"Remove {len(indexes)} program(s) permanently from this workbook?\n"
+                                "You can no longer restore them from the recycle bin. Backups are unaffected.",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
+            self.store.trash = [r for i, r in enumerate(self.store.trash) if i not in indexes]
+            self._save_refresh("Removed selected programs from the recycle bin")
+
+    def _build_settings(self, layout):
+        def card(title, description):
+            panel = QFrame()
+            panel.setObjectName("panel")
+            box = QVBoxLayout(panel)
+            box.setContentsMargins(20, 16, 20, 16)
+            box.addWidget(plain_label(title, "sectionTitle"))
+            box.addWidget(plain_label(description, "hint"))
+            layout.addWidget(panel)
+            return box
+
+        look = card("Appearance", "Choose a color theme or follow your Windows settings.")
+        row = QHBoxLayout()
+        self.theme_choice = self._combo(["Light", "Dark", "System"])
+        self.theme_choice.setCurrentText(self.preferences.value("theme", "Light"))
+        self.theme_choice.setAccessibleName("Color theme")
+        self.theme_choice.currentTextChanged.connect(self.apply_theme)
+        row.addWidget(self.theme_choice, 1)
+        row.addWidget(button("Toggle sidebar", self.toggle_sidebar))
+        row.addWidget(button("Reset table columns", self.reset_columns))
+        look.addLayout(row)
+
+        protection = card("Automatic backups", "Keep a copy of the previous workbook before saving changes. "
+                          "Daily backups capture the first change of each day. Older automatic copies rotate on the next backup.")
+        policy = QHBoxLayout()
+        self.frequency = self._combo(list(BACKUP_OPTIONS))
+        self.frequency.setCurrentText(self.store.frequency)
+        self.frequency.setAccessibleName("Backup frequency")
+        self.retention = self._combo(["5", "10", "20", "50"])
+        self.retention.setCurrentText(str(self.store.retention))
+        self.retention.setAccessibleName("Automatic backups to keep")
+        policy.addWidget(self.frequency, 1)
+        policy.addWidget(QLabel("Copies to keep"))
+        policy.addWidget(self.retention, 1)
+        self.frequency.currentTextChanged.connect(self.backup_policy)
+        self.retention.currentTextChanged.connect(self.backup_policy)
+        protection.addLayout(policy)
+        self.backup_picker = self._combo([])
+        self.backup_picker.setAccessibleName("Select backup")
+        self.restore_button = button("Restore backup", self.restore_backup)
+        self.folder_button = button("Open backups", self.show_backups)
+        recovery = QHBoxLayout()
+        recovery.addWidget(self.backup_picker, 1)
+        recovery.addWidget(self.restore_button)
+        recovery.addWidget(self.folder_button)
+        protection.addLayout(recovery)
+        protection.addWidget(plain_label(str(self.store.backups), "hint"))
+        workspace = card("Workspace", "Drag table headers to reorder them. Right-click a header to hide or show "
+                         "columns. Press Ctrl+K to find any active program or open a page.")
+        workspace.addWidget(plain_label(f"{APP_NAME}  ·  Version {APP_VERSION}", "detailSubtitle"))
+        layout.addStretch()
+
+    def show_backups(self):
+        try:
+            self.store.backups.mkdir(exist_ok=True)
+            os.startfile(str(self.store.backups))
+        except (AttributeError, OSError) as exc:
+            QMessageBox.warning(self, "Cannot open folder", str(exc))
+
+    def backup_policy(self):
+        self.store.frequency = self.frequency.currentText()
+        self.store.retention = int(self.retention.currentText())
+        self.preferences.setValue("backupFrequency", self.store.frequency)
+        self.preferences.setValue("backupCount", self.store.retention)
+
+    def refresh_backups(self):
+        self.backup_picker.clear()
+        for path in self.store.snapshots():
+            stamp = datetime.strptime(path.stem, "auto_%Y%m%d_%H%M%S_%f")
+            self.backup_picker.addItem(stamp.strftime("%d %b %Y  ·  %H:%M:%S.%f")[:-3], str(path))
+        available = bool(self.backup_picker.count())
+        self.restore_button.setEnabled(available)
+        self.backup_picker.setEnabled(available)
+        if not available:
+            self.backup_picker.addItem("No automatic backups yet")
+
+    def restore_backup(self):
+        path = self.backup_picker.currentData()
+        if not path:
+            return
+        if QMessageBox.question(self, "Restore workbook",
+                                f"Replace the shortlist and recycle bin with the backup from "
+                                f"{self.backup_picker.currentText()}?\nThe current workbook will be backed up first.",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.store.restore_snapshot(Path(path))
+        except Exception as exc:
+            QMessageBox.critical(self, "Could not restore backup", str(exc))
+            return
+        self.refresh_all()
+        self.statusBar().showMessage("Workbook restored", 6000)
+
+    def reset_columns(self):
+        for layout in self.columns.values():
+            layout.reset()
+        self.statusBar().showMessage("Default table columns restored", 4000)
+
+    def apply_theme(self, *_):
+        theme = self.theme_choice.currentText()
+        self.preferences.setValue("theme", theme)
+        self.dark = theme == "Dark" or (theme == "System" and
+                                       QApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark)
+        self.setProperty("dark", self.dark)
+        self.setStyleSheet(STYLESHEET + WORKSPACE_STYLE + (DARK_STYLE if self.dark else ""))
+        for combo in self.findChildren(ElegantComboBox):
+            combo.set_popup_theme()
+        palette = self.compare_list.palette()
+        colors = ("#132338", "#1B314A", "#E3EDFF", "#315994", "#FFFFFF") if self.dark else (
+            "#FFFFFF", "#F3F7FC", "#24425F", "#DCEBFF", "#123A63")
+        for role, color in zip(("Base", "AlternateBase", "Text", "Highlight", "HighlightedText"), colors):
+            palette.setColor(getattr(QPalette.ColorRole, role), QColor(color))
+        self.compare_list.setPalette(palette)
+        self._format_comparison_table()
+        self._selection_changed()
+
     def _build_pages(self):
         self.pages = {}
-        for name in ("Dashboard", "Applications", "Deadlines", "Compare", "Data tools"):
+        for name in self.nav_buttons:
             page = QWidget()
             layout = QVBoxLayout(page)
             layout.setContentsMargins(0, 0, 0, 0)
@@ -622,6 +978,8 @@ class TrackerWindow(QMainWindow):
         self._build_deadlines(self.pages["Deadlines"].layout())
         self._build_compare(self.pages["Compare"].layout())
         self._build_tools(self.pages["Data tools"].layout())
+        self._build_bin(self.pages["Recycle bin"].layout())
+        self._build_settings(self.pages["Settings"].layout())
 
     def _build_dashboard(self, layout):
         cards = QGridLayout()
@@ -634,7 +992,7 @@ class TrackerWindow(QMainWindow):
             card = QFrame()
             card.setObjectName("statCard")
             box = QVBoxLayout(card)
-            box.setContentsMargins(20, 17, 20, 17)
+            box.setContentsMargins(18, 12, 18, 12)
             small = QLabel(label)
             small.setObjectName("statLabel")
             value = QLabel("0")
@@ -646,57 +1004,78 @@ class TrackerWindow(QMainWindow):
         layout.addLayout(cards)
         row = QHBoxLayout()
         row.setSpacing(14)
-        pipeline_card = QFrame()
-        pipeline_card.setObjectName("panel")
-        pipeline_layout = QVBoxLayout(pipeline_card)
-        pipeline_layout.setContentsMargins(20, 18, 20, 18)
-        pipeline_layout.addWidget(self._section_title("Application pipeline", "Select a stage to see those programs"))
-        self.pipeline_buttons = {}
-        for stage in STAGES:
-            button = QPushButton(stage)
-            button.setObjectName("stageButton")
-            button.clicked.connect(lambda checked=False, value=stage: self.open_stage(value))
-            pipeline_layout.addWidget(button)
-            self.pipeline_buttons[stage] = button
-        pipeline_layout.addStretch(1)
-        row.addWidget(pipeline_card, 1)
+        self.stage_chart = Distribution(ring=True)
+        self.country_chart = Distribution()
+        for title, subtitle, chart, field in (
+            ("Application status", "Choose a stage to view programs", self.stage_chart, "Application Status"),
+            ("Countries", "Choose a country to view programs", self.country_chart, "Country"),
+        ):
+            panel = QFrame()
+            panel.setObjectName("panel")
+            box = QVBoxLayout(panel)
+            box.setContentsMargins(18, 14, 18, 12)
+            box.addWidget(self._section_title(title, subtitle))
+            box.addWidget(chart, 1)
+            chart.chosen.connect(lambda value, key=field: self.open_breakdown(key, value))
+            row.addWidget(panel, 1)
+        layout.addLayout(row, 2)
         deadline_card = QFrame()
         deadline_card.setObjectName("panel")
         deadline_layout = QVBoxLayout(deadline_card)
         deadline_layout.setContentsMargins(20, 18, 20, 18)
         deadline_layout.addWidget(self._section_title("Deadline center", "Overdue and upcoming applications"))
         self.dashboard_table = self._table(["DUE", "UNIVERSITY", "PROGRAM", "STATUS", "DAYS"])
-        self.dashboard_table.setMaximumHeight(390)
+        self.columns[self.dashboard_table] = ColumnLayout(self.dashboard_table, self.preferences, "dashboard")
         self.dashboard_table.cellDoubleClicked.connect(self._open_table_record)
         deadline_layout.addWidget(self.dashboard_table, 1)
-        row.addWidget(deadline_card, 2)
-        layout.addLayout(row, 1)
-        tip = QLabel("Tip: Add deadlines to your programs to keep the next steps visible here.")
-        tip.setObjectName("hint")
-        layout.addWidget(tip)
+        layout.addWidget(deadline_card, 3)
 
     def _build_applications(self, layout):
         filters = QFrame()
         filters.setObjectName("panel")
         filter_layout = QGridLayout(filters)
+        self.filter_grid = QGridLayout()
+        self.filter_grid.setSpacing(8)
+        filter_layout.addLayout(self.filter_grid, 1, 0, 1, 6)
         filter_layout.setContentsMargins(14, 12, 14, 12)
         filter_layout.setHorizontalSpacing(9)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search universities, programs, notes…")
         self.search.textChanged.connect(self._debounce_refresh)
         filter_layout.addWidget(self.search, 0, 0, 1, 2)
+        filter_layout.setColumnStretch(0, 1)
         self.filter_status = self._combo(["All statuses"] + STAGES)
         self.filter_priority = self._combo(["All priorities"] + OPTIONS["Priority"])
         self.filter_country = self._combo(["All countries"])
         self.filter_degree = self._combo(["All degrees", *OPTIONS["Degree Level"]])
         self.filter_deadline = self._combo(["Any deadline", "Overdue", "Next 14 days", "Next 30 days", "Next 60 days", "No deadline"])
-        self.sort_combo = self._combo(["Recently checked", "University (A–Z)", "Deadline (earliest)", "Priority first"])
-        for column, widget in enumerate((self.filter_status, self.filter_priority, self.filter_country,
-                                         self.filter_degree, self.filter_deadline, self.sort_combo)):
-            filter_layout.addWidget(widget, 1, column)
+        self.sort_combo = self._combo(["Recent first", "A–Z", "Due first", "Priority first"])
+        self.sort_combo.setAccessibleName("Sort programs")
+        self.filter_widgets = (self.filter_status, self.filter_priority, self.filter_country,
+                               self.filter_degree, self.filter_deadline, self.sort_combo)
+        self.filter_frame = filters
+        self.filter_count = 0
+        self.fit_filters()
+        filters.installEventFilter(self)
+        for widget in self.filter_widgets:
+            widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            widget.setMinimumWidth(100)
+            widget.setToolTip(widget.currentText())
+            widget.currentTextChanged.connect(widget.setToolTip)
             widget.currentTextChanged.connect(self._debounce_refresh)
         layout.addWidget(filters)
-        self.preferences = QSettings(APP_NAME, "Workspace")
+        self.favorite_filter = button(" Favorites", self.refresh_applications)
+        self.favorite_filter.setCheckable(True)
+        self.favorite_filter.setIcon(icon("star", "#E2A123", True))
+        filter_layout.addWidget(self.favorite_filter, 0, 2)
+        self.pin_filter = button(" Pinned", self.refresh_applications)
+        self.pin_filter.setCheckable(True)
+        self.pin_filter.setIcon(icon("pin"))
+        filter_layout.addWidget(self.pin_filter, 0, 3)
+        choose = button(" Columns", lambda: self.columns[self.application_table].menu(
+            choose.mapToGlobal(choose.rect().bottomLeft())))
+        choose.setIcon(icon("columns"))
+        filter_layout.addWidget(choose, 0, 4)
         split = self.application_split = QSplitter(Qt.Orientation.Horizontal)
         split.setHandleWidth(14)
         split.setChildrenCollapsible(False)
@@ -705,6 +1084,7 @@ class TrackerWindow(QMainWindow):
         table_layout = QVBoxLayout(table_panel)
         table_layout.setContentsMargins(12, 12, 12, 12)
         self.application_table = self._table(["UNIVERSITY", "PROGRAM", "COUNTRY", "DEGREE", "STATUS", "PRIORITY", "DEADLINE"])
+        self.columns[self.application_table] = ColumnLayout(self.application_table, self.preferences, "applications")
         self.application_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.application_table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.application_table.itemSelectionChanged.connect(self._selection_changed)
@@ -714,12 +1094,22 @@ class TrackerWindow(QMainWindow):
         table_layout.addWidget(self.application_table, 1)
         actions = QHBoxLayout()
         self.view_button = button("View details", self.view_details, "secondaryButton")
+        self.view_button.setIcon(icon("eye"))
         actions.addWidget(self.view_button)
-        for label, callback, kind in (("＋ New", self.add_record, "primaryButton"),
-                                      ("Edit", self.edit_record, "secondaryButton"),
+        self.flag_buttons = {}
+        for name, symbol in zip(FLAGS, ("star", "pin")):
+            control = button("", lambda _, flag=name: self.toggle_flag(flag))
+            control.setIcon(icon(symbol))
+            control.setIconSize(QSize(18, 18))
+            self.flag_buttons[name] = control
+            actions.addWidget(control)
+        for label, callback, kind in (("Edit", self.edit_record, "secondaryButton"),
                                       ("Duplicate", self.duplicate_record, "secondaryButton"),
                                       ("Delete", self.delete_records, "dangerButton")):
-            actions.addWidget(button(label, callback, kind))
+            action = button(label, callback, kind)
+            action.setIcon(icon({"Edit": "edit", "Duplicate": "copy", "Delete": "Recycle bin"}[label],
+                                "#D45863" if label == "Delete" else "#548AD1"))
+            actions.addWidget(action)
         actions.addStretch(1)
         table_layout.addLayout(actions)
         split.addWidget(table_panel)
@@ -739,7 +1129,8 @@ class TrackerWindow(QMainWindow):
         detail_layout.addWidget(self.detail_body, 1)
         self.read_more = button("Read more", lambda: self.view_details(self.preview_field), "primaryButton")
         detail_layout.addWidget(self.read_more)
-        open_link = QPushButton("Open university / portal ↗")
+        open_link = QPushButton("Open university / portal")
+        open_link.setIcon(icon("open"))
         open_link.setObjectName("secondaryButton")
         open_link.clicked.connect(self.open_website)
         detail_layout.addWidget(open_link)
@@ -751,6 +1142,21 @@ class TrackerWindow(QMainWindow):
         layout.addWidget(split, 1)
         if self.preferences.value("previewHidden", False, type=bool):
             self.toggle_preview()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Resize and watched is self.filter_frame:
+            self.fit_filters()
+        return super().eventFilter(watched, event)
+
+    def fit_filters(self):
+        columns = 6 if self.filter_frame.width() >= 1100 else 3
+        if self.filter_count == columns:
+            return
+        self.filter_count = columns
+        for index, widget in enumerate(self.filter_widgets):
+            self.filter_grid.removeWidget(widget)
+            self.filter_grid.setColumnStretch(index, int(index < columns))
+            self.filter_grid.addWidget(widget, index // columns, index % columns)
 
     def remember_preview(self):
         if not self.preview.isHidden():
@@ -781,6 +1187,7 @@ class TrackerWindow(QMainWindow):
         box = QVBoxLayout(panel)
         box.setContentsMargins(12, 12, 12, 12)
         self.deadline_table = self._table(["DUE DATE", "DAYS", "UNIVERSITY", "PROGRAM", "COUNTRY", "STATUS", "REMINDER"])
+        self.columns[self.deadline_table] = ColumnLayout(self.deadline_table, self.preferences, "deadlines")
         self.deadline_table.cellDoubleClicked.connect(self._open_table_record)
         box.addWidget(self.deadline_table)
         layout.addWidget(panel, 1)
@@ -798,14 +1205,6 @@ class TrackerWindow(QMainWindow):
         self.compare_list = QListWidget()
         self.compare_list.setObjectName("compareList")
         self.compare_list.setAlternatingRowColors(True)
-        palette = self.compare_list.palette()
-        for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive, QPalette.ColorGroup.Disabled):
-            palette.setColor(group, QPalette.ColorRole.Base, QColor("#FFFFFF"))
-            palette.setColor(group, QPalette.ColorRole.AlternateBase, QColor("#F3F7FC"))
-            palette.setColor(group, QPalette.ColorRole.Text, QColor("#24425F"))
-            palette.setColor(group, QPalette.ColorRole.Highlight, QColor("#DCEBFF"))
-            palette.setColor(group, QPalette.ColorRole.HighlightedText, QColor("#123A63"))
-        self.compare_list.setPalette(palette)
         self.compare_list.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
         self.compare_list.setWordWrap(True)
         self.compare_list.setTextElideMode(Qt.TextElideMode.ElideNone)
@@ -876,6 +1275,7 @@ class TrackerWindow(QMainWindow):
 
     def _section_title(self, title: str, subtitle: str) -> QWidget:
         wrapper = QWidget()
+        wrapper.setObjectName("sectionHeading")
         box = QVBoxLayout(wrapper)
         box.setContentsMargins(0, 0, 0, 8)
         box.setSpacing(3)
@@ -915,9 +1315,11 @@ class TrackerWindow(QMainWindow):
         return widget
 
     def _install_shortcuts(self):
-        for sequence, callback in (("Ctrl+N", self.add_record), ("Ctrl+E", self.export_csv),
+        for sequence, callback in (("Ctrl+K", self.quick_search), ("Ctrl+,", lambda: self.navigate("Settings")),
+                                   ("Ctrl+N", self.add_record), ("Ctrl+E", self.export_csv),
                                    ("Ctrl+I", self.import_csv), ("Ctrl+D", self.duplicate_record),
-                                   ("Delete", self.delete_records), ("Ctrl+F", lambda: (self.navigate("Applications"), self.search.setFocus()))):
+                                   ("Delete", lambda: self.delete_records() if self.current_page == "Applications"
+                                    and self.application_table.hasFocus() else None), ("Ctrl+F", lambda: (self.navigate("Applications"), self.search.setFocus()))):
             action = QAction(self)
             action.setShortcut(QKeySequence(sequence))
             action.triggered.connect(callback)
@@ -927,11 +1329,13 @@ class TrackerWindow(QMainWindow):
         self.current_page = page
         self.stack.setCurrentWidget(self.pages[page])
         self.page_title.setText(page)
-        subtitles = {"Dashboard": "Your university application command center",
+        subtitles = {"Dashboard": "Your shortlist, progress and upcoming deadlines",
                      "Applications": "Search, sort, and manage your program shortlist",
                      "Deadlines": "Stay ahead of important application dates",
                      "Compare": "Make informed choices side by side",
-                     "Data tools": "Import, export, back up, and manage your workbook"}
+                     "Data tools": "Import, export, back up, and manage your workbook",
+                     "Recycle bin": "Restore deleted programs or remove them from this workbook",
+                     "Settings": "Appearance, tables and automatic backups"}
         self.page_subtitle.setText(subtitles[page])
         for name, button in self.nav_buttons.items():
             button.setChecked(name == page)
@@ -940,9 +1344,18 @@ class TrackerWindow(QMainWindow):
         elif page == "Compare":
             self.refresh_compare_choices()
 
-    def open_stage(self, stage: str):
+    def open_breakdown(self, field, value):
+        self.search.clear()
+        for combo in (self.filter_status, self.filter_country, self.filter_degree,
+                      self.filter_priority, self.filter_deadline):
+            combo.setCurrentIndex(0)
+        self.favorite_filter.setChecked(False)
+        self.pin_filter.setChecked(False)
+        combo = self.filter_country if field == "Country" else self.filter_status
+        combo.setCurrentText(value or "Unspecified")
+        if hasattr(self, "search_timer"):
+            self.search_timer.stop()
         self.navigate("Applications")
-        self.filter_status.setCurrentText(stage)
 
     def _debounce_refresh(self):
         if not hasattr(self, "search_timer"):
@@ -974,8 +1387,20 @@ class TrackerWindow(QMainWindow):
                 cell.setToolTip(value or "—")
                 if record_index is not None:
                     cell.setData(Qt.ItemDataRole.UserRole, record_index)
+                if table is self.application_table and column in (0, 1):
+                    flag = FLAGS[column]
+                    if self.store.records[record_index].get(flag) == "Yes":
+                        symbol, color = (("star", "#E2A123"), ("pin", "#478CF1"))[column]
+                        cell.setIcon(icon(symbol, color, True))
+                        cell.setToolTip(f"{flag} · {cell.text()}")
                 table.setItem(row_index, column, cell)
-        table.resizeColumnsToContents()
+        layout = self.columns.get(table)
+        if layout is None or not layout.custom:
+            if layout:
+                layout.busy = True
+            table.resizeColumnsToContents()
+            if layout:
+                layout.busy = False
         table.resizeRowsToContents()
         table.setUpdatesEnabled(True)
 
@@ -993,11 +1418,15 @@ class TrackerWindow(QMainWindow):
         for index, record in enumerate(self.store.records):
             if query and query not in " ".join(text_value(record.get(header)) for header in HEADERS).casefold():
                 continue
-            if selected_status != "All statuses" and record.get("Application Status") != selected_status:
+            if self.favorite_filter.isChecked() and record.get("Favorite") != "Yes":
+                continue
+            if self.pin_filter.isChecked() and record.get("Pinned") != "Yes":
+                continue
+            if self.filter_status.currentIndex() and (record.get("Application Status") or "Unspecified") != selected_status:
                 continue
             if selected_priority != "All priorities" and record.get("Priority") != selected_priority:
                 continue
-            if selected_country != "All countries" and record.get("Country") != selected_country:
+            if self.filter_country.currentIndex() and (record.get("Country") or "Unspecified") != selected_country:
                 continue
             if selected_degree != "All degrees" and record.get("Degree Level") != selected_degree:
                 continue
@@ -1014,15 +1443,16 @@ class TrackerWindow(QMainWindow):
                     continue
             results.append((index, record))
         sort_mode = self.sort_combo.currentText()
-        if sort_mode == "University (A–Z)":
+        if sort_mode == "A–Z":
             results.sort(key=lambda pair: (pair[1].get("University", "").casefold(), pair[1].get("Program Name", "").casefold()))
-        elif sort_mode == "Deadline (earliest)":
+        elif sort_mode == "Due first":
             results.sort(key=lambda pair: parse_deadline(pair[1].get("Application Deadline")) or date.max)
         elif sort_mode == "Priority first":
             order = {"High": 0, "Medium": 1, "Low": 2, "Backup": 3}
             results.sort(key=lambda pair: (order.get(pair[1].get("Priority"), 4), pair[1].get("University", "").casefold()))
         else:
             results.sort(key=lambda pair: pair[1].get("Last Checked", ""), reverse=True)
+        results.sort(key=lambda pair: pair[1].get("Pinned") != "Yes")
         self.filtered = results
         table_rows = []
         for index, record in results:
@@ -1035,20 +1465,32 @@ class TrackerWindow(QMainWindow):
 
     def _refresh_country_choices(self):
         """Update country options after data changes, never while a filter popup is active."""
-        countries = sorted({record.get("Country", "").strip() for record in self.store.records
-                            if record.get("Country", "").strip()}, key=str.casefold)
-        values = ["All countries"] + countries
-        if [self.filter_country.itemText(i) for i in range(self.filter_country.count())] == values:
-            return
-        current = self.filter_country.currentText()
-        self.filter_country.blockSignals(True)
-        self.filter_country.clear()
-        self.filter_country.addItems(values)
-        self.filter_country.setCurrentText(current if current in values else "All countries")
-        self.filter_country.blockSignals(False)
+        for combo, field, label, default in (
+                (self.filter_country, "Country", "All countries", []),
+                (self.filter_status, "Application Status", "All statuses", STAGES)):
+            choices = {r.get(field) or "Unspecified" for r in self.store.records}
+            values = [label, *default, *sorted(choices.difference(default), key=str.casefold)]
+            if [combo.itemText(i) for i in range(combo.count())] == values:
+                continue
+            current = combo.currentText()
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItems(values)
+            combo.setCurrentText(current if current in values else label)
+            combo.blockSignals(False)
+            combo.setToolTip(combo.currentText())
 
     def _selection_changed(self):
         pairs = self._selected_pairs()
+        for flag, control in self.flag_buttons.items():
+            active = bool(pairs) and all(r.get(flag) == "Yes" for _, r in pairs)
+            label = ("Remove from favorites" if active else "Add to favorites") if flag == "Favorite" else (
+                "Unpin" if active else "Pin to top")
+            control.setToolTip(label)
+            control.setAccessibleName(label)
+            control.setEnabled(bool(pairs))
+            control.setIcon(icon("star" if flag == "Favorite" else "pin",
+                                 "#E2A123" if flag == "Favorite" else "#478CF1", active))
         self.view_button.setEnabled(len(pairs) == 1)
         self.read_more.setVisible(len(pairs) == 1)
         if len(pairs) != 1:
@@ -1078,7 +1520,7 @@ class TrackerWindow(QMainWindow):
                 except ValueError:
                     value = "Check workbook checklist data\n" + value
             if value:
-                sections.append(field_html(name, value))
+                sections.append(field_html(name, value, dark=self.dark))
         self.detail_body.setHtml("".join(sections))
 
     def refresh_dashboard(self):
@@ -1090,9 +1532,8 @@ class TrackerWindow(QMainWindow):
         self.stat_values["accepted"].setText(str(sum(1 for r in records if r.get("Application Status") == "Accepted")))
         self.stat_values["upcoming"].setText(str(sum(1 for r in records if (d := parse_deadline(r.get("Application Deadline")))
                                                        and 0 <= (d - today).days <= 14 and r.get("Application Status") not in TERMINAL)))
-        for stage, button in self.pipeline_buttons.items():
-            count = sum(1 for record in records if record.get("Application Status") == stage)
-            button.setText(f"{stage}  ·  {count}")
+        self.stage_chart.populate([r.get("Application Status", "") for r in records])
+        self.country_chart.populate([r.get("Country", "") for r in records])
         deadlines = []
         for index, record in enumerate(records):
             due = parse_deadline(record.get("Application Deadline"))
@@ -1212,9 +1653,10 @@ class TrackerWindow(QMainWindow):
             if header:
                 alignment = Qt.AlignmentFlag.AlignLeft if column == 0 else Qt.AlignmentFlag.AlignHCenter
                 header.setTextAlignment(alignment | Qt.AlignmentFlag.AlignVCenter)
-        foreground = QColor("#173F5F")
+        foreground = QColor("#E3EDFF" if self.dark else "#173F5F")
         for row in range(table.rowCount()):
-            background = QColor("#FFFFFF" if row % 2 == 0 else "#EEF4FB")
+            backgrounds = ("#132338", "#1B314A") if self.dark else ("#FFFFFF", "#EEF4FB")
+            background = QColor(backgrounds[row % 2])
             for column in range(table.columnCount()):
                 cell = table.item(row, column)
                 if not cell:
@@ -1230,8 +1672,13 @@ class TrackerWindow(QMainWindow):
         self._refresh_country_choices()
         self.refresh_applications()
         self.refresh_deadlines()
+        self.refresh_bin()
+        self.refresh_backups()
         if hasattr(self, "compare_list"):
             self.refresh_compare_choices()
+            if len(self.compare_list.selectedItems()) <= 4:
+                self.comparison_table.clearContents()
+                self.update_comparison()
 
     def _open_table_record(self, row: int, _column: int):
         table = self.sender()
@@ -1248,6 +1695,8 @@ class TrackerWindow(QMainWindow):
         view_action.setEnabled(len(self._selected_pairs()) == 1)
         edit_action = menu.addAction("Edit selected")
         duplicate_action = menu.addAction("Duplicate selected")
+        flag_actions = {menu.addAction(control.icon(), control.toolTip()): flag
+                        for flag, control in self.flag_buttons.items()}
         menu.addSeparator()
         status_menu = menu.addMenu("Set application status")
         status_actions = {status_menu.addAction(stage): stage for stage in STAGES}
@@ -1260,6 +1709,8 @@ class TrackerWindow(QMainWindow):
             self.edit_record()
         elif chosen == duplicate_action:
             self.duplicate_record()
+        elif chosen in flag_actions:
+            self.toggle_flag(flag_actions[chosen])
         elif chosen == delete_action:
             self.delete_records()
         elif chosen in status_actions:
@@ -1289,6 +1740,8 @@ class TrackerWindow(QMainWindow):
 
     def _replace_record(self, index: int, item: dict):
         item["Last Checked"] = item.get("Last Checked") or date.today().isoformat()
+        for key in FLAGS:
+            item[key] = self.store.records[index].get(key, "")
         self.store.records[index] = item
         self._save_refresh("Program updated")
 
@@ -1304,6 +1757,8 @@ class TrackerWindow(QMainWindow):
             if QMessageBox.question(self, "Possible duplicate", "Another matching university/program exists. Update that record instead?") != QMessageBox.StandardButton.Yes:
                 return
             index = duplicate
+            for key in FLAGS:
+                item[key] = self.store.records[index].get(key, "")
         item["Last Checked"] = date.today().isoformat()
         self.store.records[index] = item
         self._save_refresh("Program updated")
@@ -1322,6 +1777,7 @@ class TrackerWindow(QMainWindow):
             return
         copy = dict(selected[0][1])
         copy["Last Checked"] = ""
+        copy.update(dict.fromkeys(FLAGS, ""))
         dialog = RecordDialog(self, copy)
         dialog.setWindowTitle("Duplicate program")
         if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -1338,12 +1794,12 @@ class TrackerWindow(QMainWindow):
             QMessageBox.information(self, "Select programs", "Select one or more applications to delete.")
             return
         count = len(selected)
-        prompt = f"Delete {count} selected program{'s' if count != 1 else ''}? This cannot be undone."
+        prompt = f"Move {count} selected program{'s' if count != 1 else ''} to the recycle bin?"
         if QMessageBox.question(self, "Delete applications", prompt) != QMessageBox.StandardButton.Yes:
             return
         indexes = {index for index, _ in selected}
-        self.store.records = [record for index, record in enumerate(self.store.records) if index not in indexes]
-        self._save_refresh(f"Deleted {count} program(s)")
+        self.store.discard(indexes)
+        self._save_refresh(f"Moved {count} program(s) to the recycle bin")
 
     def set_selected_status(self, status: str):
         selected = self._selected_pairs()
@@ -1357,15 +1813,14 @@ class TrackerWindow(QMainWindow):
     def _save_refresh(self, message: str):
         try:
             self.store.save()
-            self.refresh_all()
-            self.statusBar().showMessage(f"{message} · saved", 6000)
         except Exception as exc:
+            self.store.rollback()
+            self.refresh_all()
             QMessageBox.critical(self, "Could not save", str(exc))
-            try:
-                self.store.load()
-                self.refresh_all()
-            except Exception:
-                pass
+            return False
+        self.refresh_all()
+        self.statusBar().showMessage(f"{message} · saved", 6000)
+        return True
 
     def open_website(self):
         selected = self._selected_pairs()
@@ -1420,7 +1875,8 @@ class TrackerWindow(QMainWindow):
                     self.store.records.append({header: item.get(header, "") for header in HEADERS})
                     added += 1
             if added or updated:
-                self._save_refresh(f"Imported {added} new, updated {updated}, skipped {skipped}")
+                if not self._save_refresh(f"Imported {added} new, updated {updated}, skipped {skipped}"):
+                    return
             QMessageBox.information(self, "Import complete", f"Added: {added}\nUpdated: {updated}\nSkipped: {skipped}")
         except Exception as exc:
             QMessageBox.critical(self, "Import failed", str(exc))

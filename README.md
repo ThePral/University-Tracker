@@ -4,20 +4,23 @@ A Windows desktop application for organizing university and graduate program app
 
 Your records are stored locally in an Excel workbook. You can use the application without installing Microsoft Excel, and the Windows installer includes Python and the application's dependencies.
 
-**Current version:** 1.1.0
+**Current version:** 1.2.0
 
 ## Features
 
 ### Dashboard
 
 - See totals for tracked programs, applications in progress, accepted offers, and deadlines within the next 14 days.
-- Filter your shortlist by clicking an application stage in the pipeline.
+- Select a segment in the status chart, a stage in its legend, or a country bar to open matching applications. This clears other shortlist filters.
 - Review overdue and upcoming deadlines in the dashboard's deadline center.
 - Double-click a deadline entry to edit its program.
 
 ### Application workspace
 
-- Add, edit, duplicate, and delete program records.
+- Add, edit, duplicate, and move programs to the recycle bin.
+- Select one or more rows and use the star to mark favorites or the pin to keep programs first within the current sort. The **Favorites** and **Pinned** filters work together.
+- Press **Ctrl+K** to search all active programs and pages, even when the table is filtered. Use arrow keys and Enter to open a result.
+- Drag headers to rearrange columns or resize them. Right-click a header to choose visible columns or reset the table. These preferences persist for Applications, Dashboard deadlines, Deadlines and Recycle bin.
 - Search university names, programs, requirements, notes, and other saved details.
 - Filter by country, degree level, application status, priority, and deadline range.
 - Sort by university name, earliest deadline, priority, or most recently checked.
@@ -52,6 +55,13 @@ Multiline fields grow from four to twelve lines, then scroll. Choose **Expand** 
 Select up to four programs and compare their admission requirements, deadlines, status, fees, scholarships, funding, and research fit. GPA scales and currencies appear alongside their related values.
 
 Click a program in **Compare → Your shortlist** to select it. Click it again to deselect it. The selection counter shows how many programs you have chosen; click **Compare selected** to display the comparison.
+
+### Settings and recovery
+
+- Choose **Light**, **Dark** or **System** in Settings. The button beside the UNI TRACKER logo collapses the sidebar to icons.
+- **Recycle bin** retains deleted records, including notes, checklist progress, favorites and pins. Select records to restore or delete permanently. A record matching an active university, program and country stays in the bin until the conflict is resolved.
+- **Automatic backups** keep the previous workbook in `Excel_Sheets/Backups` before each overwrite. The first save creates the workbook. Choose **Every save** (default), **Once a day** (before the first overwrite that day) or **Off**. Retain 5, 10 (default), 20 or 50 automatic copies. Older automatic copies rotate after a successful backup and save.
+- **Restore backup** replaces both active and deleted records. It backs up the current workbook first even if automatic backups are off. Existing backups may contain permanently deleted programs. Keep separate manual backups on another drive for protection against disk loss.
 
 ### Data tools
 
@@ -107,7 +117,9 @@ Saved records are grouped into workbook sheets by country. The workbook is creat
 
 Use **Data tools → Open data folder** to find the workbook used by your running copy.
 
-Version 1.1.0 reads older workbooks directly. Saving adds two columns at the end of each sheet. **Document Checklist** and **Prerequisite Checklist** store task names, notes, and completion states as JSON. Use the app to edit these columns. Earlier versions may discard them when saving, so make a backup before switching versions. Each text field and each serialized checklist must fit in one Excel cell (32,767 characters).
+Version 1.2.0 reads earlier workbooks directly. It adds **Favorite** and **Pinned** columns (Yes or blank) and a hidden `_TrackerRecycleBin` sheet when deleted programs exist. Earlier releases may treat deleted programs as active or discard new fields. Back up the workbook before opening it with an older version.
+
+Checklists use the columns introduced in v1.1.0. **Document Checklist** and **Prerequisite Checklist** store task names, notes, and completion states as JSON. Use the app to edit these columns. Earlier versions may discard them when saving, so make a backup before switching versions. Each text field and each serialized checklist must fit in one Excel cell (32,767 characters).
 
 Installed application files and personal data live in separate folders. Upgrading or uninstalling the installed app preserves your workbook. Uninstall through **Windows Settings → Apps**.
 
@@ -137,6 +149,8 @@ Use `YYYY-MM-DD` for deadline dates. During import, you can choose to update or 
 
 | Shortcut | Action |
 | --- | --- |
+| `Ctrl+K` | Search all active programs and pages |
+| `Ctrl+,` | Open Settings |
 | `Ctrl+N` | Add a program |
 | `Ctrl+F` | Search applications, or find text in the expanded editor or reader |
 | `F3` / `Shift+F3` | Find next or previous match in the editor or reader |
@@ -144,7 +158,7 @@ Use `YYYY-MM-DD` for deadline dates. During import, you can choose to update or 
 | `Ctrl+I` | Import programs from CSV |
 | `Ctrl+E` | Export the filtered shortlist to CSV |
 | `Ctrl+D` | Duplicate a selected program |
-| `Delete` | Delete selected applications after confirmation |
+| `Delete` | Move selected rows to the recycle bin when the Applications table has focus |
 
 ## Build the Windows application
 
@@ -185,7 +199,7 @@ For an offline build, install the Python requirements and provide an existing In
 .\build_university_tracker_installer.bat --skip-dependencies --compiler "C:\path\to\ISCC.exe"
 ```
 
-For a new release, update `APP_VERSION` in `university_tracker_qt.py` and rebuild. Keep the installer `AppId` unchanged so upgrades find the existing installation. Dependency license files are included in the installed application's `ThirdPartyLicenses` folder.
+For a new release, update `APP_VERSION` in `university_tracker_qt.py` and the fallback version in `installer/university_tracker.iss`, then rebuild. Keep the installer `AppId` unchanged so upgrades find the existing installation. Dependency license files are included in the installed application's `ThirdPartyLicenses` folder.
 
 Publish the setup executable and its checksum as GitHub Release assets. Keep generated build folders, downloaded compiler files, caches, and personal workbooks out of the source repository.
 
@@ -194,6 +208,7 @@ Publish the setup executable and its checksum as GitHub Release assets. Keep gen
 ```text
 university_tracker_qt.py                  Main Qt application and workbook storage
 tracker_details.py                        Expanded editor, checklists, and reader
+tracker_workspace.py                      Icons, charts, global search, themes, and table preferences
 requirements_qt.txt                      Python dependencies
 build_university_tracker_qt.bat           Portable executable builder
 build_university_tracker_installer.bat    Windows installer builder
@@ -205,6 +220,7 @@ installer/
 tests/
     test_installer_storage.py            Source, portable, and installed storage checks
     test_long_text.py                    Editing, reading, and workbook compatibility checks
+    test_workspace.py                    Workspace preferences, search, backups, and recovery
 ```
 
 ## Tests
@@ -215,4 +231,4 @@ With the Python dependencies installed, run:
 python -m unittest discover -s tests -v
 ```
 
-These tests use temporary workbooks and offscreen Qt windows. They cover storage locations, editing and canceling drafts, checklist persistence, reading mode, preview settings, import compatibility, and oversized entries.
+These tests use temporary workbooks and offscreen Qt windows. They cover storage locations, editing and canceling drafts, checklist persistence, reading mode, preview settings, import compatibility, oversized entries, chart filtering, global search, saved preferences and recovery.

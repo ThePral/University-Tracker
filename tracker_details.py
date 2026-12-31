@@ -48,6 +48,14 @@ def button(label, callback, name="detailTool"):
     return control
 
 
+def is_dark(widget):
+    while widget is not None:
+        if widget.property("dark") is not None:
+            return bool(widget.property("dark"))
+        widget = widget.parentWidget()
+    return False
+
+
 def plain_label(text, name=""):
     label = QLabel()
     label.setTextFormat(Qt.TextFormat.PlainText)
@@ -260,8 +268,10 @@ class TextWindow(QDialog):
         self.font_size = min(24, max(9, self.font_size + delta))
         if getattr(self, "checklist", None):
             self.checklist.setStyleSheet(f"QListWidget, QTextEdit, QLineEdit {{ font-size: {self.font_size}pt; }}")
-        self.text.setStyleSheet(f"QTextEdit {{ font-size: {self.font_size}pt; background: white;"
-                                " color: #173F5F; padding: 12px; border: 1px solid #D6E3F1; border-radius: 9px; }")
+        background, ink, border = ("#132338", "#E3EDFF", "#405A78") if is_dark(self) else (
+            "#FFFFFF", "#173F5F", "#D6E3F1")
+        self.text.setStyleSheet(f"QTextEdit {{ font-size: {self.font_size}pt; background: {background};"
+                                f" color: {ink}; padding: 12px; border: 1px solid {border}; border-radius: 9px; }}")
 
     def toggle_screen(self):
         if self.isFullScreen():
@@ -424,17 +434,19 @@ def html_text(value):
     return escape(value).replace("\n", "<br>")
 
 
-def field_html(name, value, items=()):
+def field_html(name, value, items=(), dark=False):
+    accent, success, muted = ("#96C2FF", "#73E0B9", "#B3C9E3") if dark else (
+        "#235A97", "#14634F", "#476582")
     body = html_text(value)
     if items:
-        body += f"<p style='color:#14634F'><b>{progress(items)}</b></p>"
+        body += f"<p style='color:{success}'><b>{progress(items)}</b></p>"
         for item in items:
             mark = "☑" if item["ready"] else "☐"
             body += f"<p>{mark} &nbsp;{html_text(item['title'])}"
             if item["notes"]:
-                body += f"<br><span style='color:#476582'>{html_text(item['notes'])}</span>"
+                body += f"<br><span style='color:{muted}'>{html_text(item['notes'])}</span>"
             body += "</p>"
-    return (f"<p style='margin-top:18px; margin-bottom:4px; color:#235A97'>"
+    return (f"<p style='margin-top:18px; margin-bottom:4px; color:{accent}'>"
             f"<a name='{escape(name)}'></a><b>{escape(name)}</b></p>"
             f"<p style='margin-top:0; line-height:135%'>{body}</p>")
 
@@ -480,6 +492,8 @@ class ProgramReader(TextWindow):
         scroll = self.text.verticalScrollBar()
         offset = scroll.value()
         parts = []
+        dark = is_dark(self)
+        bg, fg = ("#223B58", "#D8E9FF") if dark else ("#EBF3FF", "#173F6B")
         for i, (group, fields) in enumerate(self.groups.items()):
             rows = []
             for name in fields:
@@ -489,11 +503,11 @@ class ProgramReader(TextWindow):
                     items = []
                     rows.append(field_html(CHECKLISTS[name], "Check checklist data in the workbook."))
                 if self.record.get(name) or items:
-                    rows.append(field_html(name, self.record.get(name, ""), items))
+                    rows.append(field_html(name, self.record.get(name, ""), items, dark))
             if not rows:
                 continue
             arrow = "▸" if i in self.collapsed else "▾"
-            parts.append(f"<h3 style='background:#EBF3FF'><a href='#{i}' style='color:#173F6B;"
+            parts.append(f"<h3 style='background:{bg}'><a href='#{i}' style='color:{fg};"
                          f"text-decoration:none'>&nbsp;{arrow} &nbsp;{escape(group)}&nbsp;</a></h3>")
             if i not in self.collapsed:
                 parts.extend(rows)

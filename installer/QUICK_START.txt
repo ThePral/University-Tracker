@@ -4,6 +4,21 @@ UNIVERSITY TRACKER
 Use University Tracker from the Start Menu, or the desktop shortcut if selected
 during installation. Python and Excel are not required to run this application.
 
+YOUR WORKSPACE
+Choose a status or country on the dashboard to see matching programs.
+Press Ctrl+K to search programs and pages. In Applications, select rows and
+use the star to mark favorites or the pin to keep them at the top.
+Drag headers to reorder columns. Right-click a header to show or hide columns.
+Use Settings (Ctrl+,) to change the theme, reset columns, or manage backups.
+
+RECOVERY
+Delete moves programs to the recycle bin. Restore them from the sidebar.
+Before replacing your workbook, the app saves a copy in Excel_Sheets\Backups.
+Settings lets you restore a copy, change how often backups run, and set how
+many copies to keep. The default is the previous 10 versions. Backups may
+include deleted programs. Keep a separate copy before using older versions,
+which may bring deleted records back or discard favorites and pins.
+
 READING AND EDITING
 Select a program in Applications and choose View details to read all saved
 sections. Use Ctrl+F to find text, A- and A+ to zoom, and F11 for full screen.

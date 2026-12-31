@@ -4,6 +4,17 @@ UNIVERSITY TRACKER
 Use University Tracker from the Start Menu, or the desktop shortcut if selected
 during installation. Python and Excel are not required to run this application.
 
+READING AND EDITING
+Select a program in Applications and choose View details to read all saved
+sections. Use Ctrl+F to find text, A- and A+ to zoom, and F11 for full screen.
+Drag the divider to resize the preview or use Hide preview.
+
+In the program form, choose Expand above a long field for more writing space.
+Under Admission, Required Documents and Bachelor's Prerequisites also have
+checklists. Use Add from text to copy one item per line from the Text tab.
+Check items off and add requirements or notes. Choose Apply, then Save in
+the program form. Older versions may discard checklist data when saving.
+
 YOUR DATA
 Each Windows user has a separate workbook, stored at:
 %LOCALAPPDATA%\University Tracker\Excel_Sheets\universities.xlsx

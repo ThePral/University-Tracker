@@ -1,3 +1,16 @@
+# University Tracker builds and installer tools
+/build_*/
+/dist_*/
+/.installer-tools/
+UniversityTracker-Setup-*.exe
+UniversityTracker-Setup-*.exe.sha256
+
+# Local workbooks, backups and shortlist exports
+Excel_Sheets/
+*.xlsx
+*.xlsm
+university_tracker_export*.csv
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

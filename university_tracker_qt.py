@@ -13,7 +13,7 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
-from PySide6.QtCore import QDate, QEvent, QObject, QPropertyAnimation, QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QByteArray, QDate, QEvent, QObject, QPropertyAnimation, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCalendarWidget, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFileDialog,
@@ -26,6 +26,11 @@ from tracker_budget import BUDGET, comparison as budget_comparison, read_budget
 from tracker_budget_ui import Budgets
 from tracker_decision import checks, verdict
 from tracker_decision_ui import Eligibility, WeightedComparison, load_profile
+from tracker_icons import IMAGE_FILTER, default_icon, icon_bytes, update_shortcut, window_icon
+from tracker_scrolling import SmoothScrolling
+from tracker_insights_ui import Insights
+from tracker_sync import FolderSync
+from tracker_sync_ui import SyncDialog
 from tracker_documents import Documents, expiry_reminders
 from tracker_storage import Database, FILE_NAME, Program, temporary_path
 from tracker_schedule import PLANNER_FIELDS, reminder_batch, schedule, validate_plan
@@ -37,7 +42,7 @@ from tracker_details import (
 )
 
 APP_NAME = "University Tracker"
-APP_VERSION = "1.5.0"
+APP_VERSION = "2.0.1"
 FLAGS = ("Favorite", "Pinned")
 TRASH_SHEET = "_TrackerRecycleBin"
 DELETED = "Deleted at"
@@ -606,7 +611,13 @@ class TrackerWindow(QMainWindow):
         self.setWindowTitle(APP_NAME)
         self.setMinimumSize(1100, 680)
         self.resize(1510, 960)
-        self.setWindowIcon(icon("cap", "#347BF2"))
+        self.scrolling = SmoothScrolling(self, self.preferences.value("smoothScrolling", True, type=bool))
+        self.default_icon = default_icon()
+        saved = self.preferences.value("customIcon")
+        try:
+            self._apply_icon(bytes(saved) if isinstance(saved, QByteArray) else None)
+        except ValueError:
+            self._apply_icon(None)
         self._build_shell()
         self._build_pages()
         self._install_shortcuts()
@@ -626,7 +637,7 @@ class TrackerWindow(QMainWindow):
         sidebar.setObjectName("sidebar")
         side = QVBoxLayout(sidebar)
         side.setContentsMargins(12, 16, 12, 12)
-        side.setSpacing(3)
+        side.setSpacing(2)
         brand_row = QHBoxLayout()
         self.brand = QLabel("UNI TRACKER")
         self.brand.setObjectName("brand")
@@ -639,9 +650,9 @@ class TrackerWindow(QMainWindow):
         self.tagline = QLabel("APPLICATION PLANNER")
         self.tagline.setObjectName("sideTagline")
         side.addWidget(self.tagline)
-        side.addSpacing(10)
+        side.addSpacing(6)
         self.nav_buttons = {}
-        for name in ("Dashboard", "Applications", "Board", "Calendar", "Deadlines",
+        for name in ("Dashboard", "Insights", "Applications", "Board", "Calendar", "Deadlines",
                      "Eligibility", "Budget", "Compare", "Documents", "Data tools", "Recycle bin", "Settings"):
             if name == "Data tools":
                 side.addSpacing(12)
@@ -657,7 +668,8 @@ class TrackerWindow(QMainWindow):
         self.sidebar_count = QLabel()
         self.sidebar_count.setObjectName("sidebarCount")
         side.addWidget(self.sidebar_count)
-        self.sidebar_note = QLabel("Your data stays on this device.")
+        self.sidebar_note = QLabel()
+        self.update_sync_note()
         self.sidebar_note.setObjectName("sidebarFootnote")
         side.addWidget(self.sidebar_note)
         self.slide = QPropertyAnimation(sidebar, b"maximumWidth", self)
@@ -693,6 +705,15 @@ class TrackerWindow(QMainWindow):
         content_layout.addWidget(self.stack, 1)
         shell_layout.addWidget(content, 1)
         self.setCentralWidget(shell)
+
+    def update_sync_note(self):
+        connected = FolderSync(self.store, self.preferences).folder()
+        self.sidebar_note.setText("Manual folder sync enabled" if connected else "Local storage · Sync off")
+
+    def open_sync(self):
+        dialog = SyncDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def toggle_sidebar(self):
         self.compact = not self.compact
@@ -802,6 +823,41 @@ class TrackerWindow(QMainWindow):
             self.store.trash = [r for i, r in enumerate(self.store.trash) if i not in indexes]
             self._save_refresh("Removed selected programs from the recycle bin")
 
+    def _apply_icon(self, custom):
+        data = custom or self.default_icon
+        artwork = window_icon(data)
+        QApplication.instance().setWindowIcon(artwork)
+        self.setWindowIcon(artwork)
+        if hasattr(self, "tray"):
+            self.tray.setIcon(artwork)
+        if hasattr(self, "icon_preview"):
+            self.icon_preview.setPixmap(artwork.pixmap(40))
+        if getattr(sys, "frozen", False) and (app_root() / "installed-mode.txt").is_file():
+            try:
+                update_shortcut(data_root() / "Shortcut.ico", data)
+            except OSError as exc:
+                QMessageBox.warning(self, "Application icon",
+                                    f"Windows could not update the shortcut icon.\n{exc}")
+
+    def choose_icon(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose application icon", "", IMAGE_FILTER)
+        if path:
+            try:
+                data = icon_bytes(Path(path))
+                self._apply_icon(data)
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, "Application icon", str(exc))
+                return
+            self.preferences.setValue("customIcon", QByteArray(data))
+
+    def reset_icon(self):
+        self._apply_icon(None)
+        self.preferences.remove("customIcon")
+
+    def _toggle_scrolling(self, enabled):
+        self.scrolling.set_enabled(enabled)
+        self.preferences.setValue("smoothScrolling", enabled)
+
     def _build_settings(self, layout):
         def card(title, description):
             panel = QFrame()
@@ -823,6 +879,20 @@ class TrackerWindow(QMainWindow):
         row.addWidget(button("Toggle sidebar", self.toggle_sidebar))
         row.addWidget(button("Reset table columns", self.reset_columns))
         look.addLayout(row)
+        artwork = QHBoxLayout()
+        self.icon_preview = QLabel()
+        self.icon_preview.setFixedSize(40, 40)
+        self.icon_preview.setPixmap(self.windowIcon().pixmap(40))
+        artwork.addWidget(self.icon_preview)
+        artwork.addWidget(plain_label("Application icon"))
+        artwork.addWidget(button("Choose image…", self.choose_icon))
+        artwork.addWidget(button("Use default", self.reset_icon))
+        artwork.addStretch()
+        self.smooth_scroll = QCheckBox("Smooth scrolling")
+        self.smooth_scroll.setChecked(self.scrolling.enabled)
+        self.smooth_scroll.toggled.connect(self._toggle_scrolling)
+        artwork.addWidget(self.smooth_scroll)
+        look.addLayout(artwork)
 
         reminders = card("Calendar and document reminders", "Get an alert when an open item enters its reminder window "
                          "and again on the due date. The app must be running.")
@@ -853,6 +923,7 @@ class TrackerWindow(QMainWindow):
         recovery.addWidget(self.folder_button)
         protection.addLayout(recovery)
         protection.addWidget(plain_label(str(self.store.backups), "hint"))
+        protection.addWidget(button("Manage folder sync…", self.open_sync))
         workspace = card("Workspace", "Drag table headers to reorder them. Right-click a header to hide or show "
                          "columns. Press Ctrl+K to find any active program or open a page.")
         workspace.addWidget(plain_label(f"{APP_NAME}  ·  Version {APP_VERSION}", "detailSubtitle"))
@@ -942,6 +1013,8 @@ class TrackerWindow(QMainWindow):
         if today != self.current_day:
             self.current_day = today
             self.documents.filter()
+            if self.current_page == "Insights":
+                self.insights.refresh()
             self.refresh_dashboard()
             self.refresh_deadlines()
             self.planner.refresh()
@@ -1055,6 +1128,8 @@ class TrackerWindow(QMainWindow):
             self.stack.addWidget(page)
             self.pages[name] = page
         self._build_dashboard(self.pages["Dashboard"].layout())
+        self.insights = Insights(self)
+        self.pages["Insights"].layout().addWidget(self.insights)
         self._build_applications(self.pages["Applications"].layout())
         self._build_deadlines(self.pages["Deadlines"].layout())
         self._build_compare(self.pages["Compare"].layout())
@@ -1126,6 +1201,7 @@ class TrackerWindow(QMainWindow):
         deadline_layout.setContentsMargins(20, 18, 20, 18)
         heading = QHBoxLayout()
         heading.addWidget(self._section_title("Deadline center", "Open items due within 60 days and overdue items"), 1)
+        heading.addWidget(button("Next steps", self.show_next_steps))
         self.task_link = button("Tasks", self.show_tasks)
         heading.addWidget(self.task_link)
         heading.addWidget(button("Calendar", lambda: self.navigate("Calendar")))
@@ -1350,6 +1426,7 @@ class TrackerWindow(QMainWindow):
         grid = QGridLayout()
         grid.setSpacing(14)
         tools = [
+            ("Folder sync", "Preview and transfer your library through a private shared folder.", "Sync library…", self.open_sync),
             ("Full backup", "Save programs, the recycle bin and all document versions.", "Create backup…", self.backup_database),
             ("Restore database", "Replace all data from a saved SQLite backup.", "Choose backup…", self.choose_backup),
             ("Import programs", "Merge active rows from a tracker workbook or CSV file.", "Import Excel or CSV…", self.import_csv),
@@ -1434,6 +1511,10 @@ class TrackerWindow(QMainWindow):
             action.triggered.connect(callback)
             self.addAction(action)
 
+    def show_next_steps(self):
+        self.navigate("Insights")
+        self.insights.tabs.setCurrentIndex(3)
+
     def show_tasks(self):
         self.navigate("Calendar")
         self.planner.view.setCurrentText("Tasks")
@@ -1443,6 +1524,7 @@ class TrackerWindow(QMainWindow):
         self.stack.setCurrentWidget(self.pages[page])
         self.page_title.setText(page)
         subtitles = {"Dashboard": "Your shortlist, progress and upcoming deadlines",
+                     "Insights": "Explore outcomes, workload and personalized next steps",
                      "Applications": "Search, sort, and manage your program shortlist",
                      "Board": "Drag cards between stages to update application status",
                      "Calendar": "Plan tasks, applications and other important dates",
@@ -1459,6 +1541,8 @@ class TrackerWindow(QMainWindow):
             button.setChecked(name == page)
         if page == "Applications":
             self.refresh_applications()
+        elif page == "Insights":
+            self.insights.refresh()
         elif page == "Compare":
             self.refresh_compare_choices()
         elif page == "Board":
@@ -1805,6 +1889,8 @@ class TrackerWindow(QMainWindow):
         self.planner.update_events(self.events, errors)
         if self.current_page == "Board":
             self.board.refresh()
+        elif self.current_page == "Insights":
+            self.insights.refresh()
         self.refresh_dashboard()
         self._refresh_country_choices()
         self.refresh_applications()
@@ -2188,6 +2274,9 @@ QMenu::item:disabled { color: #AAB7C5; }
 
 
 def main():
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ThePral.UniversityTracker")
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 # All paths share a 24-unit view box. Rasterize at multiple scales for Qt's high-DPI icons.
 PATHS = {
+    "Insights": "M3 3v18h18 M7 16v-4 M12 16V8 M17 16V4",
     "Eligibility": "M4 4h16v16H4z M8 12l3 3 6-7",
     "Budget": "M4 6l13-3v3 M3 6h18v14H3z M21 11h-7v5h7 M17 13.5h1",
     "Documents": "M3 6h7l2 3h9v11H3z M7 13h10 M7 16h6",
@@ -135,7 +136,7 @@ class Bar(QPushButton):
         if self.ring:
             painter.drawEllipse(6, 11, 9, 9)
         else:
-            painter.drawRoundedRect(QRectF(6, 28, max(5, rect.width()*self.fraction), 5), 2, 2)
+            painter.drawRoundedRect(QRectF(6, 28, max(5, rect.width()*self.fraction) if self.fraction else 0, 5), 2, 2)
         painter.end()
 
 

@@ -146,6 +146,7 @@ def copy_dependency_licenses() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--icon", type=Path, help="Image to embed as the default application and setup icon")
     parser.add_argument("--compiler", help="Path to an existing Inno Setup ISCC.exe")
     parser.add_argument("--skip-dependencies", action="store_true", help="Use Python dependencies already installed")
     options = parser.parse_args()
@@ -158,11 +159,15 @@ def main() -> int:
     if not options.skip_dependencies:
         run([sys.executable, "-m", "pip", "install", "-r", str(ROOT / "requirements_qt.txt")])
     BUILD.mkdir(exist_ok=True)
+    artwork = BUILD / "UniversityTracker.ico"
+    run([sys.executable, str(ROOT / "tracker_icons.py"), str(artwork),
+         str(options.icon.resolve()) if options.icon else ""])
     print(f"Building University Tracker {version} for the installer...", flush=True)
     run([
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--onedir",
         "--noupx", "--name", "UniversityTrackerQt", "--distpath", str(BUILD / "app"),
         "--workpath", str(BUILD / "pyinstaller"), "--specpath", str(BUILD),
+        "--icon", str(artwork), "--add-data", f"{artwork}{os.pathsep}.",
         "--version-file", str(version_resource(version)), str(ROOT / "university_tracker_qt.py"),
     ])
     if not (PAYLOAD / "UniversityTrackerQt.exe").is_file():
@@ -172,7 +177,7 @@ def main() -> int:
         raise RuntimeError("The installer payload contains personal data. Remove it before distributing.")
     copy_dependency_licenses()
     print("Compiling the setup wizard...", flush=True)
-    run([str(compiler), "/Qp", f"/DAppVersion={version}", f"/DAppSource={PAYLOAD}",
+    run([str(compiler), "/Qp", f"/DAppVersion={version}", f"/DAppSource={PAYLOAD}", f"/DAppIcon={artwork}",
          str(ROOT / "installer" / "university_tracker.iss")])
     artifact = ROOT / "dist_installer" / f"UniversityTracker-Setup-{version}.exe"
     if not artifact.is_file():

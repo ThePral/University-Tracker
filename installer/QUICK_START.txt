@@ -10,6 +10,31 @@ Press Ctrl+K to search programs and pages. In Applications, select rows and
 use the star to mark favorites or the pin to keep them at the top.
 Drag headers to reorder columns. Right-click a header to show or hide columns.
 Use Settings (Ctrl+,) to change the theme, reset columns, or manage backups.
+Under Appearance, select Choose image to change the application icon or
+Use default to restore it. Refresh the desktop if Windows still shows the
+old shortcut image. Smooth scrolling can be switched off here. Hold Shift
+while scrolling to move sideways in wide tables with smooth scrolling on.
+
+INSIGHTS
+Use Insights to filter outcomes, deadlines, funding and readiness by country,
+degree or intake. Export CSV includes the entire filtered report.
+Dashboard > Next steps opens Recommendations. Select a suggestion to see the
+related program, eligibility check, task, budget or document library.
+Best matches uses your saved profile and comparison weights to rank programs
+in preparation. Verify each deadline and the official admissions requirements.
+
+OPTIONAL FOLDER SYNC
+Sync starts off. Create a full backup first. In Data tools > Sync library,
+choose a private folder shared between your devices. Publish the local copy
+on your first device. Wait for the folder to finish syncing before choosing
+the same folder and receiving on another device. Check for changes each time.
+Use one device at a time. Each transfer requires confirmation and replaces
+the entire destination library. Changes are never merged. If both devices
+changed, keep separate backups and choose which copy to use.
+The folder includes unencrypted documents and all versions. Previous copies
+of the shared database stay in the folder until you remove them. Receiving
+backs up your existing local database first. Profile and preferences stay
+local. Disconnect forgets the folder without deleting any files.
 
 PLANNING
 Drag cards between columns on Board, or select a card and choose Move selected.

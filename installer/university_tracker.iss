@@ -1,13 +1,18 @@
 ; Compile through build_university_tracker_installer.bat.
 ; Keep AppId unchanged so later versions upgrade the same installation.
 #ifndef AppVersion
-  #define AppVersion "1.5.0"
+  #define AppVersion "2.0.1"
 #endif
 #ifndef AppSource
   #define AppSource AddBackslash(SourcePath) + "..\build_installer\app\UniversityTrackerQt"
 #endif
 
+#ifndef AppIcon
+  #define AppIcon AddBackslash(SourcePath) + "..\build_installer\UniversityTracker.ico"
+#endif
+
 [Setup]
+SetupIconFile={#AppIcon}
 AppId={{145A015C-2BD9-4BBD-BDF1-B91532872833}
 AppName=University Tracker
 AppVersion={#AppVersion}
@@ -48,9 +53,11 @@ Source: "{#AppSource}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Source: "installed-mode.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "QUICK_START.txt"; DestDir: "{app}"; Flags: ignoreversion
 
+Source: "{#AppIcon}"; DestDir: "{localappdata}\University Tracker"; DestName: "Shortcut.ico"; Flags: onlyifdoesntexist
+
 [Icons]
-Name: "{group}\University Tracker"; Filename: "{app}\UniversityTrackerQt.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\University Tracker"; Filename: "{app}\UniversityTrackerQt.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\University Tracker"; Filename: "{app}\UniversityTrackerQt.exe"; WorkingDir: "{app}"; IconFilename: "{localappdata}\University Tracker\Shortcut.ico"; AppUserModelID: "ThePral.UniversityTracker"
+Name: "{autodesktop}\University Tracker"; Filename: "{app}\UniversityTrackerQt.exe"; WorkingDir: "{app}"; IconFilename: "{localappdata}\University Tracker\Shortcut.ico"; AppUserModelID: "ThePral.UniversityTracker"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\UniversityTrackerQt.exe"; Description: "Launch University Tracker"; Flags: nowait postinstall skipifsilent

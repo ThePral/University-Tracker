@@ -4,7 +4,9 @@ A Windows desktop application for organizing university and graduate program app
 
 Programs, attachments and document versions are stored in a local SQLite database. You can use the application without installing Microsoft Excel, and the Windows installer includes Python and the application's dependencies.
 
-**Current version** 1.5.0
+**Current version** 2.0.1
+
+**Upgrading from v1.5.0?** Create a full backup in Data tools before upgrading. Version 2.0 opens your existing database directly. Sync starts off and requires a separate confirmation for each transfer.
 
 **Upgrading from v1.4.0?** Keep a full backup before upgrading. The app opens the same SQLite database. Existing programs start without saved budgets, and their original funding fields stay intact.
 
@@ -12,12 +14,35 @@ Programs, attachments and document versions are stored in a local SQLite databas
 
 ## Features
 
+### Insights and recommendations
+
+Open **Insights** and filter by country, degree and intake. **Export CSV** writes all five sections for the current selection. Reports may contain private details such as eligibility gaps and document names.
+
+- **Outcomes** groups programs by country, degree, intake, status or priority. Submitted counts Applied, Interview, Waitlisted, Accepted and Rejected. Offer rate divides accepted programs by accepted plus rejected programs. Document readiness counts checked Required Documents items across the selection. A dash indicates no denominator.
+- **Workload** groups open deadlines and tasks by time remaining, including overdue and undated items. It excludes rejected and withdrawn programs, completed items and primary deadlines after submission.
+- **Costs** shows the median full-program net cost, outstanding application fees and confirmed funding coverage separately for each currency. Coverage divides the sum of covered costs by total expenses, capping coverage at each program's cost. Programs without budgets are excluded.
+- **Recommendations** highlights approaching deadlines, missing documents, expiring linked files, eligibility issues and funding gaps. Choose **Open selected** to work on a suggestion. **Dashboard → Next steps** opens this list directly. Items due within two days and overdue items come first. Recommendations use local rules and never change a record automatically.
+- **Best matches** uses the saved eligibility profile and comparison weights. It considers programs that pass recorded checks, have no past recorded deadline and are still in preparation. A missing deadline still needs verification. Each row explains its score. Use **Compare** to inspect up to four leading matches. Scores describe fit within the current filter and cannot predict admission.
+
+### Optional folder sync
+
+Use **Data tools → Sync library** or **Settings → Manage folder sync**. Sync is manual. The active database stays local. You supply the private folder and any service that copies it between your devices.
+
+1. On your first device choose an empty, private folder outside the tracker data folder. Review the two summaries and confirm **Publish local copy**. The tracker creates `UniversityTracker-sync.sqlite3`.
+2. Wait for the file to finish transferring. On the second device choose the corresponding folder and confirm **Receive shared copy**.
+3. Before switching devices, publish your changes and wait for the folder provider to finish. Use **Check for changes** on the other device and receive the latest copy. Avoid concurrent edits. A local file lock cannot coordinate separate offline copies.
+4. If both libraries changed, review the listed program and document differences and decide which whole copy to keep. **Publish** replaces the shared library. **Receive** replaces the local one. The app does not merge individual records. The preview compares program fields, links and document version metadata. It does not compare attachment bytes. Back up both libraries separately if you need to preserve edits from both devices.
+
+Sync includes programs, plans, budgets, deleted records, documents, links and all attachment versions. Profile scores, weights, theme, notification preferences and sync settings stay on each device. Each receive backs up an existing local database in the regular backup folder, even if automatic backups are off. Publishing over an existing shared copy saves it under **Previous copies** in the shared folder. These copies do not rotate automatically. Restore them via **Data tools → Choose backup**.
+
+Shared databases and previous copies are unencrypted. Use only trusted private folders with adequate space. **Disconnect** forgets the folder and sync history on this device. It leaves all local and shared files in place.
+
 ### Dashboard
 
 - See totals for tracked programs, applications in progress, accepted offers, and open deadlines and dated tasks within the next 14 days.
 - Select a segment in the status chart, a stage in its legend, or a country bar to open matching applications. This clears other shortlist filters.
 - Review overdue and upcoming deadlines in the dashboard's deadline center.
-- Double-click a row to edit its program or planner item. Choose **Open tasks** or press **Ctrl+T** to review tasks across all programs.
+- Double-click a row to edit its program or planner item. Choose **Tasks** or press **Ctrl+T** to review tasks across all programs.
 
 ### Calendar, tasks and reminders
 
@@ -112,6 +137,10 @@ A weight of zero disables a criterion. If any selected program lacks a value, th
 Applicant scores and comparison weights are saved in local workspace preferences. They stay outside database backups and spreadsheet exports. Use **Clear fields** and then **Save** in the profile editor to clear the stored scores.
 
 ### Settings and recovery
+
+- Under **Settings → Appearance**, choose **Choose image…** to use a PNG, JPEG, WebP, BMP, ICO or SVG as the application icon. The preview, application window and tray update immediately. **Use default** restores the icon shipped with your build. A scaled copy is saved in local preferences, so moving the original image is safe.
+- The v2.0.1 installer links the Start menu and optional desktop shortcuts to the changeable icon. Select **Create a desktop shortcut** during installation to replace an older shortcut. Windows can cache icons. If needed, refresh the desktop or unpin and re-pin an older taskbar shortcut. The EXE file itself retains the build icon.
+- **Smooth scrolling** is on by default for mouse wheels in tables, lists, forms and long text. Hold **Shift** while scrolling to move horizontally. Turn it off in Appearance to use standard Qt wheel behavior.
 
 - Choose **Light**, **Dark** or **System** in Settings. The button beside the UNI TRACKER logo collapses the sidebar to icons.
 - **Recycle bin** retains deleted records, including notes, checklist progress, favorites and pins. Select records to restore or delete permanently. A record matching an active university, program and country stays in the bin until the conflict is resolved.
@@ -213,6 +242,13 @@ Use `YYYY-MM-DD` for deadline dates. During import, you can choose to update or 
 
 Build on Windows using 64-bit Python 3.11 or newer.
 
+Both builders use the blue graduation cap by default. To embed your own image in a build, pass it explicitly. A square image of at least 256 × 256 pixels works best. Personal choices in Settings stay out of builds.
+
+```powershell
+.\build_university_tracker_qt.bat "C:\Images\my icon.png"
+.\build_university_tracker_installer.bat --icon "C:\Images\my icon.png"
+```
+
 ### Portable executable
 
 ```powershell
@@ -260,6 +296,12 @@ tracker_budget.py                         Budget validation, costs and funding p
 tracker_budget_ui.py                      Budget editor, shortlist costs and CSV report
 tracker_decision.py                       Eligibility rules and weighted scoring
 tracker_decision_ui.py                    Applicant profile, eligibility and comparison views
+tracker_icons.py                          Multi-size Windows icon generation and shortcut updates
+tracker_scrolling.py                      Smooth wheel scrolling and nested view handling
+tracker_insights.py                       Analytics, workload and recommendation rules
+tracker_insights_ui.py                    Insights filters, charts, reports and actions
+tracker_sync.py                           Shared folder transfers and conflict checks
+tracker_sync_ui.py                        Sync preview and confirmation dialog
 tracker_storage.py                        SQLite transactions, migration, backups and document storage
 tracker_documents.py                      Shared document library, previews and expiry alerts
 tracker_details.py                        Expanded editor, checklists, and reader
@@ -276,6 +318,7 @@ installer/
     QUICK_START.txt                      Installed application guide
 tests/
     test_installer_storage.py            Source, portable, and installed storage checks
+    test_experience.py                   Two-device sync, analytics and recommendation checks
     test_decisions.py                    Budget, eligibility, scoring and upgrade workflows
     test_documents.py                    Migration, recovery, links, versions and PDF preview
     test_long_text.py                    Editing, reading, and workbook compatibility checks

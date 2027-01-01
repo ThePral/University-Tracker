@@ -177,14 +177,16 @@ class Database:
             raise ValueError("Choose an existing automatic backup.")
         self.restore(path)
 
-    def restore(self, path):
+    def restore(self, path, *, expected_revision=None):
         self.check_destination(path)
         try:
             with self.change(force_backup=True) as db:
                 db.execute("ATTACH DATABASE ? AS prior", (path.resolve().as_uri() + "?mode=ro",))
                 if db.execute("PRAGMA prior.quick_check").fetchone()[0] != "ok":
                     raise ValueError("The backup is damaged.")
-                _, (records, trash) = read_programs(db, "prior.")
+                revision, (records, trash) = read_programs(db, "prior.")
+                if expected_revision is not None and revision != expected_revision:
+                    raise ValueError("The shared copy changed. Preview it again before receiving.")
                 for record in records + trash:
                     self.validate(record)
                 db.execute("DELETE FROM documents")

@@ -22,7 +22,9 @@ if not errorlevel 1 (
 if errorlevel 1 goto error
 %PYTHON_CMD% -m pip install -r requirements_qt.txt
 if errorlevel 1 goto error
-%PYTHON_CMD% -m PyInstaller --noconfirm --clean --windowed --onefile --name UniversityTrackerQt --distpath dist_qt --workpath build_qt --specpath build_qt --collect-all PySide6 university_tracker_qt.py
+%PYTHON_CMD% tracker_icons.py "build_qt\UniversityTracker.ico" "%~1"
+if errorlevel 1 goto error
+%PYTHON_CMD% -m PyInstaller --noconfirm --clean --windowed --onefile --icon "%~dp0build_qt\UniversityTracker.ico" --add-data "%~dp0build_qt\UniversityTracker.ico;." --name UniversityTrackerQt --distpath dist_qt --workpath build_qt --specpath build_qt --collect-all PySide6 university_tracker_qt.py
 if errorlevel 1 goto error
 
 echo.

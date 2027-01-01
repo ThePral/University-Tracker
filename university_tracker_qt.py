@@ -6,9 +6,7 @@ import io
 import json
 import os
 import re
-import shutil
 import sys
-import tempfile
 import webbrowser
 from datetime import date, datetime
 from pathlib import Path
@@ -25,6 +23,8 @@ from PySide6.QtWidgets import (
     QTabWidget, QTableWidget, QTableWidgetItem, QListWidget, QListWidgetItem,
     QCheckBox, QSpinBox, QSystemTrayIcon, QSplitter, QTextBrowser, QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
+from tracker_documents import Documents, expiry_reminders
+from tracker_storage import Database, FILE_NAME, Program, temporary_path
 from tracker_schedule import PLANNER_FIELDS, reminder_batch, schedule, validate_plan
 from tracker_planner import Board, Planner, PlannerDateEdit, PLANNER_STYLE, PLANNER_DARK
 from tracker_workspace import ColumnLayout, DARK_STYLE, Distribution, QuickSearch, WORKSPACE_STYLE, icon
@@ -34,12 +34,11 @@ from tracker_details import (
 )
 
 APP_NAME = "University Tracker"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 FLAGS = ("Favorite", "Pinned")
 TRASH_SHEET = "_TrackerRecycleBin"
 DELETED = "Deleted at"
 BACKUP_OPTIONS = ("Every save", "Once a day", "Off")
-FILE_NAME = "universities.xlsx"
 HEADERS = [
     "Country", "University", "City", "University Type", "University Website",
     "International Students Accepted?", "International Student Notes", "Degree Level",
@@ -252,31 +251,22 @@ def validate_cells(record):
                 raise ValueError(f"Invalid {name} for {record.get('University')}. Check the checklist data.") from exc
 
 
-class UniversityStore:
-    """Excel-backed storage compatible with the original tracker workbook."""
+class UniversityStore(Database):
+    """SQLite data and compatibility with earlier tracker workbooks."""
+    validate = staticmethod(validate_cells)
+
     def __init__(self):
         self.folder = data_root() / "Excel_Sheets"
         self.folder.mkdir(parents=True, exist_ok=True)
         self.path = self.folder / FILE_NAME
+        self.legacy_path = self.folder / "universities.xlsx"
         self.backups = self.folder / "Backups"
         self.frequency = BACKUP_OPTIONS[0]
         self.retention = 10
         self.load()
 
-    def load(self):
-        self.records, self.trash = self.read(self.path) if self.path.exists() else ([], [])
-        self.remember()
-
-    def remember(self):
-        self.saved = ([r.copy() for r in self.records], [r.copy() for r in self.trash])
-
-    def rollback(self):
-        records, trash = self.saved
-        self.records = [r.copy() for r in records]
-        self.trash = [r.copy() for r in trash]
-
     @staticmethod
-    def read(path, *, require_tracker=False):
+    def read_excel(path, *, partial=False):
         records, trash = [], []
         recognized = False
         workbook = load_workbook(path, data_only=True, read_only=True)
@@ -285,7 +275,7 @@ class UniversityStore:
                 index = {cell.value: i for i, cell in enumerate(sheet[1]) if cell.value}
                 if {"Country", "University", "Program Name"} <= index.keys():
                     recognized = True
-                elif require_tracker:
+                else:
                     raise ValueError("The selected file is not a University Tracker workbook.")
                 deleted = sheet.title == TRASH_SHEET and DELETED in index
                 fields = [*HEADERS, DELETED] if deleted else HEADERS
@@ -293,58 +283,22 @@ class UniversityStore:
                     item = {h: text_value(row[index[h]]) if h in index and index[h] < len(row) else ""
                             for h in fields}
                     if any(item.values()):
+                        if partial:
+                            item = {h: v for h, v in item.items() if h in index}
                         (trash if deleted else records).append(item)
-            if require_tracker and not recognized:
+            if not recognized:
                 raise ValueError("The selected backup contains no tracker sheets.")
             return records, trash
         finally:
             workbook.close()
 
-    def snapshots(self):
-        snapshots = []
-        for path in self.backups.glob("auto_*.xlsx"):
-            if not path.is_file() or not re.fullmatch(r"auto_\d{8}_\d{6}_\d{6}\.xlsx", path.name):
-                continue
-            try:
-                datetime.strptime(path.stem, "auto_%Y%m%d_%H%M%S_%f")
-            except ValueError:
-                continue
-            snapshots.append(path)
-        return sorted(snapshots, reverse=True)
-
-    def snapshot(self, force=False):
-        if not self.path.exists() or (self.frequency == "Off" and not force):
-            return
-        now = datetime.now()
-        previous = self.snapshots()
-        if (not force and self.frequency == "Once a day" and previous
-                and previous[0].name.startswith(now.strftime("auto_%Y%m%d_"))):
-            return
-        self.backups.mkdir(exist_ok=True)
-        target = self.backups / now.strftime("auto_%Y%m%d_%H%M%S_%f.xlsx")
-        with tempfile.NamedTemporaryFile(dir=self.backups, delete=False) as tmp:
-            pending = Path(tmp.name)
-        try:
-            shutil.copyfile(self.path, pending)
-            os.replace(pending, target)
-        finally:
-            pending.unlink(missing_ok=True)
-        return previous[max(1, self.retention) - 1:]
-
-    def restore_snapshot(self, path):
-        if path not in self.snapshots():
-            raise ValueError("Choose an existing automatic backup.")
-        records, trash = self.read(path, require_tracker=True)
-        self.records, self.trash = records, trash
-        try:
-            self.save(force_backup=True)
-        except Exception:
-            self.rollback()
-            raise
-
     def discard(self, indexes):
         stamp = datetime.now().isoformat(sep=" ", timespec="seconds")
-        self.trash.extend({**r, DELETED: stamp} for i, r in enumerate(self.records) if i in indexes)
+        for i, record in enumerate(self.records):
+            if i in indexes:
+                deleted = record.copy()
+                deleted[DELETED] = stamp
+                self.trash.append(deleted)
         self.records = [r for i, r in enumerate(self.records) if i not in indexes]
 
     def recover(self, indexes):
@@ -352,13 +306,16 @@ class UniversityStore:
         recovered = set()
         for i, record in enumerate(self.trash):
             if i in indexes and record_key(record) not in existing:
-                self.records.append({k: v for k, v in record.items() if k != DELETED})
+                restored = record.copy()
+                restored.pop(DELETED, None)
+                self.records.append(restored)
                 existing.add(record_key(record))
                 recovered.add(i)
         self.trash = [r for i, r in enumerate(self.trash) if i not in recovered]
         return len(recovered)
 
-    def save(self, force_backup=False):
+    def export_excel(self, path):
+        self.check_destination(path)
         workbook = Workbook()
         workbook.remove(workbook.active)
         grouped: dict[str, tuple[str, list[dict]]] = {}
@@ -398,25 +355,12 @@ class UniversityStore:
             sheet.row_dimensions[1].height = 34
             for col, header in enumerate(fields, 1):
                 sheet.column_dimensions[get_column_letter(col)].width = min(max(len(header) + 3, 14), 30)
-        temp_path = None
         try:
-            with tempfile.NamedTemporaryFile(prefix="universities_", suffix=".xlsx", dir=self.folder, delete=False) as temp:
-                temp_path = Path(temp.name)
-            workbook.save(temp_path)
-            expired = self.snapshot(force_backup)
-            os.replace(temp_path, self.path)
-            self.remember()
-        except PermissionError as exc:
-            raise RuntimeError("Could not write the workbook or backup. Close Excel and check folder permissions.") from exc
+            with temporary_path(path.parent) as pending:
+                workbook.save(pending)
+                os.replace(pending, path)
         finally:
-            if temp_path and temp_path.exists():
-                temp_path.unlink(missing_ok=True)
-        for path in expired or ():
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                # The workbook has committed. Retry locked backups on the next rotation.
-                continue
+            workbook.close()
 
 
 class DeadlineCalendarFilter(QObject):
@@ -586,7 +530,7 @@ class RecordDialog(QDialog):
         try:
             dialog = ExpandedEditor(self, name, subtitle, field.toPlainText(), self.checklists.get(CHECKLISTS.get(name)))
         except ValueError:
-            QMessageBox.warning(self, "Checklist unavailable", "Check the checklist column in the workbook.")
+            QMessageBox.warning(self, "Checklist unavailable", "Check the imported checklist data.")
             return
         if show_checklist:
             dialog.tabs.setCurrentIndex(1)
@@ -666,7 +610,7 @@ class TrackerWindow(QMainWindow):
         self.refresh_all()
         self.navigate("Dashboard")
         self.configure_reminders()
-        self.statusBar().showMessage(f"Ready · workbook: {self.store.path}")
+        self.statusBar().showMessage(f"Ready · database: {self.store.path}")
 
     def _build_shell(self):
         shell = QWidget()
@@ -693,7 +637,7 @@ class TrackerWindow(QMainWindow):
         side.addSpacing(10)
         self.nav_buttons = {}
         for name in ("Dashboard", "Applications", "Board", "Calendar", "Deadlines",
-                     "Compare", "Data tools", "Recycle bin", "Settings"):
+                     "Compare", "Documents", "Data tools", "Recycle bin", "Settings"):
             if name == "Data tools":
                 side.addSpacing(12)
             nav = button("", lambda _, page=name: self.navigate(page), "navButton")
@@ -846,7 +790,7 @@ class TrackerWindow(QMainWindow):
         if not indexes:
             return
         if QMessageBox.question(self, "Permanently delete programs",
-                                f"Remove {len(indexes)} program(s) permanently from this workbook?\n"
+                                f"Remove {len(indexes)} program(s) permanently from this database?\n"
                                 "You can no longer restore them from the recycle bin. Backups are unaffected.",
                                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                 QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
@@ -875,11 +819,11 @@ class TrackerWindow(QMainWindow):
         row.addWidget(button("Reset table columns", self.reset_columns))
         look.addLayout(row)
 
-        reminders = card("Calendar reminders", "Get an alert when an open item enters its reminder window "
+        reminders = card("Calendar and document reminders", "Get an alert when an open item enters its reminder window "
                          "and again on the due date. The app must be running.")
         self._build_reminders(reminders)
 
-        protection = card("Automatic backups", "Keep a copy of the previous workbook before saving changes. "
+        protection = card("Automatic backups", "Keep a copy of the previous database, including all documents, before saving changes. "
                           "Daily backups capture the first change of each day. Older automatic copies rotate on the next backup.")
         policy = QHBoxLayout()
         self.frequency = self._combo(list(BACKUP_OPTIONS))
@@ -941,7 +885,8 @@ class TrackerWindow(QMainWindow):
         box.addWidget(self.alert_hint)
         self.tray = QSystemTrayIcon(self.windowIcon(), self)
         self.tray.setToolTip(APP_NAME)
-        self.tray.messageClicked.connect(self.show_agenda)
+        self.alert_documents = False
+        self.tray.messageClicked.connect(self.open_reminder)
         self.tray.activated.connect(self.tray_activated)
         self.desktop_alerts.toggled.connect(self.configure_reminders)
         self.lead_days.valueChanged.connect(self.configure_reminders)
@@ -949,6 +894,15 @@ class TrackerWindow(QMainWindow):
         self.reminder_timer = QTimer(self)
         self.reminder_timer.timeout.connect(self.check_reminders)
         self.reminder_timer.start(60000)
+
+    def open_reminder(self):
+        if self.alert_documents:
+            self.showNormal()
+            self.raise_()
+            self.activateWindow()
+            self.documents.open_program(None)
+        else:
+            self.show_agenda()
 
     def show_agenda(self):
         if self.isMinimized():
@@ -974,7 +928,7 @@ class TrackerWindow(QMainWindow):
         if enabled and not supported:
             self.alert_hint.setText("Desktop alerts are unavailable here. Use the agenda or export a calendar.")
         else:
-            self.alert_hint.setText("Exported calendars use the same lead times. Set custom reminders in Calendar.")
+            self.alert_hint.setText("Document expiry uses the default lead time. Set custom event reminders in Calendar.")
         if enabled and supported:
             self.check_reminders()
 
@@ -982,6 +936,7 @@ class TrackerWindow(QMainWindow):
         today = date.today()
         if today != self.current_day:
             self.current_day = today
+            self.documents.filter()
             self.refresh_dashboard()
             self.refresh_deadlines()
             self.planner.refresh()
@@ -992,14 +947,18 @@ class TrackerWindow(QMainWindow):
         sent = {key for key in previous if isinstance(key, str) and key.count("|") == 3
                 and key.split("|")[1] >= today.isoformat()}
         batch = reminder_batch(self.events, today, self.lead_days.value(), sent)
-        if batch:
-            lines = [f"{e.title} · {self.store.records[e.index]['University']} · {e.due:%d %b}"
-                     for e in list(batch.values())[:3]]
-            if len(batch) > 3:
-                lines.append(f"+ {len(batch)-3} more in Calendar")
+        documents = dict(expiry_reminders(self.documents.docs, today, self.lead_days.value(), sent))
+        if batch or documents:
+            self.alert_documents = bool(documents)
+            lines = list(documents.values())
+            lines.extend(f"{e.title} · {self.store.records[e.index]['University']} · {e.due:%d %b}"
+                         for e in batch.values())
+            if len(lines) > 3:
+                lines = lines[:3] + [f"+ {len(lines)-3} more reminders"]
             self.tray.showMessage(APP_NAME, "\n".join(lines), QSystemTrayIcon.MessageIcon.Information, 10000)
             sent.update(batch)
-        if batch or len(sent) != len(previous):
+            sent.update(documents)
+        if batch or documents or len(sent) != len(previous):
             self.preferences.setValue("sentReminders", sorted(sent))
 
     def closeEvent(self, event):
@@ -1035,19 +994,27 @@ class TrackerWindow(QMainWindow):
         path = self.backup_picker.currentData()
         if not path:
             return
-        if QMessageBox.question(self, "Restore workbook",
-                                f"Replace the shortlist and recycle bin with the backup from "
-                                f"{self.backup_picker.currentText()}?\nThe current workbook will be backed up first.",
+        self.confirm_restore(Path(path))
+
+    def choose_backup(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Restore backup", "", "Tracker backups (*.sqlite3)")
+        if path:
+            self.confirm_restore(Path(path))
+
+    def confirm_restore(self, path):
+        if QMessageBox.question(self, "Restore backup",
+                                f"Replace all programs, deleted records and document versions with the backup in "
+                                f"{path.name}?\nThe current database will be backed up first.",
                                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                 QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
         try:
-            self.store.restore_snapshot(Path(path))
+            self.store.restore(path)
         except Exception as exc:
             QMessageBox.critical(self, "Could not restore backup", str(exc))
             return
         self.refresh_all()
-        self.statusBar().showMessage("Workbook restored", 6000)
+        self.statusBar().showMessage("Database restored", 6000)
 
     def reset_columns(self):
         for layout in self.columns.values():
@@ -1086,7 +1053,14 @@ class TrackerWindow(QMainWindow):
         self._build_applications(self.pages["Applications"].layout())
         self._build_deadlines(self.pages["Deadlines"].layout())
         self._build_compare(self.pages["Compare"].layout())
-        self._build_tools(self.pages["Data tools"].layout())
+        self.documents = Documents(self, DeadlinePickerWidget)
+        self.pages["Documents"].layout().addWidget(self.documents)
+        tools = QScrollArea()
+        tools.setWidgetResizable(True)
+        content = QWidget()
+        self._build_tools(QVBoxLayout(content))
+        tools.setWidget(content)
+        self.pages["Data tools"].layout().addWidget(tools)
         self._build_bin(self.pages["Recycle bin"].layout())
         self.planner = Planner(self)
         self.board = Board(self, STAGES)
@@ -1361,17 +1335,17 @@ class TrackerWindow(QMainWindow):
         layout.addLayout(split, 1)
 
     def _build_tools(self, layout):
-        intro = QLabel("Move your shortlist in and out safely. Your working workbook is stored locally.")
-        intro.setObjectName("hint")
-        layout.addWidget(intro)
+        layout.addWidget(plain_label("Use a full backup to transfer programs and all attached files.", "hint"))
         grid = QGridLayout()
         grid.setSpacing(14)
         tools = [
-            ("Import programs", "Import a CSV with Country, University, and Program Name columns.", "Choose CSV…", self.import_csv),
-            ("Export shortlist", "Export the currently filtered applications as UTF-8 CSV.", "Export CSV…", self.export_csv),
-            ("Back up workbook", "Save a dated copy of your Excel workbook before major edits.", "Create backup…", self.backup_workbook),
-            ("Open data folder", "Find the workbook that this app reads and updates.", "Open folder", self.open_data_folder),
-            ("Reload workbook", "Discard unsaved external changes and reload from disk.", "Reload data", self.reload_workbook),
+            ("Full backup", "Save programs, the recycle bin and all document versions.", "Create backup…", self.backup_database),
+            ("Restore database", "Replace all data from a saved SQLite backup.", "Choose backup…", self.choose_backup),
+            ("Import programs", "Merge active rows from a tracker workbook or CSV file.", "Import Excel or CSV…", self.import_csv),
+            ("Export workbook", "All programs and recycle bin, without attached files.", "Export Excel…", self.export_excel),
+            ("Export shortlist", "Save currently filtered applications without files.", "Export CSV…", self.export_csv),
+            ("Open data folder", "Find the database and automatic backups.", "Open folder", self.open_data_folder),
+            ("Reload database", "Read changes saved in another window.", "Reload data", self.reload_database),
         ]
         for index, (title, description, action, callback) in enumerate(tools):
             card = QFrame()
@@ -1392,9 +1366,9 @@ class TrackerWindow(QMainWindow):
             grid.addWidget(card, index // 2, index % 2)
         layout.addLayout(grid)
         layout.addStretch(1)
-        workbook_note = QLabel(f"Workbook location\n{self.store.path}")
-        workbook_note.setObjectName("pathNote")
-        layout.addWidget(workbook_note)
+        location_note = plain_label(f"Database location\n{self.store.path}")
+        location_note.setObjectName("pathNote")
+        layout.addWidget(location_note)
 
     def _section_title(self, title: str, subtitle: str) -> QWidget:
         wrapper = QWidget()
@@ -1462,8 +1436,9 @@ class TrackerWindow(QMainWindow):
                      "Calendar": "Plan tasks, applications and other important dates",
                      "Deadlines": "Stay ahead of important application dates",
                      "Compare": "Make informed choices side by side",
-                     "Data tools": "Import, export, back up, and manage your workbook",
-                     "Recycle bin": "Restore deleted programs or remove them from this workbook",
+                     "Documents": "Keep versions, track expiry dates and reuse files across applications",
+                     "Data tools": "Import, export and manage your local database",
+                     "Recycle bin": "Restore deleted programs or remove them from this database",
                      "Settings": "Appearance, reminders, tables and automatic backups"}
         self.page_subtitle.setText(subtitles[page])
         for name, button in self.nav_buttons.items():
@@ -1649,7 +1624,7 @@ class TrackerWindow(QMainWindow):
                         value = (progress(items) + "\n" + value).strip()
                         self.preview_field = self.preview_field or name
                 except ValueError:
-                    value = "Check workbook checklist data\n" + value
+                    value = "Check imported checklist data\n" + value
             if value:
                 sections.append(field_html(name, value, dark=self.dark))
         self.detail_body.setHtml("".join(sections))
@@ -1807,6 +1782,7 @@ class TrackerWindow(QMainWindow):
         table.resizeRowsToContents()
 
     def refresh_all(self):
+        self.documents.refresh()
         self.events, errors = schedule(self.store.records, parse_deadline, TERMINAL)
         self.planner.update_events(self.events, errors)
         if self.current_page == "Board":
@@ -1842,6 +1818,8 @@ class TrackerWindow(QMainWindow):
         view_action.setEnabled(len(self._selected_pairs()) == 1)
         plan_action = menu.addAction("Add task or date")
         plan_action.setEnabled(len(self._selected_pairs()) == 1)
+        docs_action = menu.addAction("Manage documents")
+        docs_action.setEnabled(len(self._selected_pairs()) == 1)
         edit_action = menu.addAction("Edit selected")
         duplicate_action = menu.addAction("Duplicate selected")
         flag_actions = {menu.addAction(control.icon(), control.toolTip()): flag
@@ -1856,6 +1834,8 @@ class TrackerWindow(QMainWindow):
             self.view_details()
         elif chosen == plan_action:
             self.planner.open_editor(program_index=self._selected_pairs()[0][0])
+        elif chosen == docs_action:
+            self.documents.open_program(self._selected_pairs()[0][1].uid)
         elif chosen == edit_action:
             self.edit_record()
         elif chosen == duplicate_action:
@@ -1893,7 +1873,7 @@ class TrackerWindow(QMainWindow):
         item["Last Checked"] = item.get("Last Checked") or date.today().isoformat()
         for key in (*FLAGS, *PLANNER_FIELDS):
             item[key] = self.store.records[index].get(key, "")
-        self.store.records[index] = item
+        self.store.records[index] = Program(item, self.store.records[index].uid)
         self._save_refresh("Program updated")
 
     def _edit_index(self, index: int):
@@ -1911,7 +1891,7 @@ class TrackerWindow(QMainWindow):
             for key in (*FLAGS, *PLANNER_FIELDS):
                 item[key] = self.store.records[index].get(key, "")
         item["Last Checked"] = date.today().isoformat()
-        self.store.records[index] = item
+        self.store.records[index] = Program(item, self.store.records[index].uid)
         self._save_refresh("Program updated")
 
     def edit_record(self):
@@ -1989,33 +1969,35 @@ class TrackerWindow(QMainWindow):
         webbrowser.open(url)
 
     def import_csv(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Import programs", "", "CSV files (*.csv);;All files (*.*)")
+        path, _ = QFileDialog.getOpenFileName(self, "Import programs", "", "Programs (*.xlsx *.csv);;Excel workbook (*.xlsx);;CSV files (*.csv)")
         if not path:
             return
         try:
-            raw = Path(path).read_bytes()
-            try:
-                content = raw.decode("utf-8-sig")
-            except UnicodeDecodeError:
-                content = raw.decode("cp1252")
-            reader = csv.DictReader(io.StringIO(content, newline=""))
-            if not reader.fieldnames or not {"Country", "University", "Program Name"}.issubset(reader.fieldnames):
-                raise ValueError("CSV must contain Country, University, and Program Name columns.")
+            if Path(path).suffix.lower() == ".xlsx":
+                rows, _ = self.store.read_excel(Path(path), partial=True)
+            else:
+                raw = Path(path).read_bytes()
+                try:
+                    content = raw.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    content = raw.decode("cp1252")
+                reader = csv.DictReader(io.StringIO(content, newline=""))
+                if not reader.fieldnames or not {"Country", "University", "Program Name"}.issubset(reader.fieldnames):
+                    raise ValueError("CSV must contain Country, University, and Program Name columns.")
+                rows = ({h: text_value(row[h]) for h in HEADERS if h in row} for row in reader)
             imported = []
-            for row in reader:
-                item = {header: text_value(row.get(header)) for header in HEADERS if header in row}
-                if item["Country"] and item["University"] and item["Program Name"]:
+            for item in rows:
+                if all(record_key(item)):
                     validate_cells(item)
                     imported.append(item)
             if not imported:
                 QMessageBox.information(self, "Nothing to import", "No complete program rows were found.")
                 return
-            update = QMessageBox.question(self, "Matching records", "Update existing records with the same university/program?\nChoose No to skip duplicates.") == QMessageBox.StandardButton.Yes
-            by_key = {(r.get("University", "").strip().casefold(), r.get("Program Name", "").strip().casefold()): i
-                      for i, r in enumerate(self.store.records)}
+            update = QMessageBox.question(self, "Matching records", "Update existing records with the same university, program and country?\nChoose No to skip duplicates.") == QMessageBox.StandardButton.Yes
+            by_key = {record_key(r): i for i, r in enumerate(self.store.records)}
             added = updated = skipped = 0
             for item in imported:
-                key = (item["University"].casefold(), item["Program Name"].casefold())
+                key = record_key(item)
                 if key in by_key:
                     if update:
                         self.store.records[by_key[key]].update(item)
@@ -2038,6 +2020,7 @@ class TrackerWindow(QMainWindow):
         if not path:
             return
         try:
+            self.store.check_destination(Path(path))
             with open(path, "w", newline="", encoding="utf-8-sig") as stream:
                 writer = csv.DictWriter(stream, fieldnames=HEADERS, extrasaction="ignore")
                 writer.writeheader()
@@ -2046,19 +2029,28 @@ class TrackerWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Export failed", str(exc))
 
-    def backup_workbook(self):
+    def export_excel(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Export programs", "tracker_export.xlsx", "Excel workbook (*.xlsx)")
+        if path:
+            try:
+                self.store.export_excel(Path(path))
+                self.statusBar().showMessage("Workbook exported", 5000)
+            except Exception as exc:
+                QMessageBox.critical(self, "Export failed", str(exc))
+
+    def backup_database(self):
         if not self.store.path.exists():
-            QMessageBox.information(self, "No workbook yet", "Save a program first to create a workbook backup.")
+            QMessageBox.information(self, "No data yet", "Save a program or document first.")
             return
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        path, _ = QFileDialog.getSaveFileName(self, "Back up workbook", f"universities_backup_{stamp}.xlsx", "Excel workbook (*.xlsx)")
-        if not path:
-            return
-        try:
-            shutil.copy2(self.store.path, path)
-            self.statusBar().showMessage("Workbook backup created", 6000)
-        except Exception as exc:
-            QMessageBox.critical(self, "Backup failed", str(exc))
+        path, _ = QFileDialog.getSaveFileName(self, "Back up database", f"universities_backup_{stamp}.sqlite3",
+                                              "Tracker backup (*.sqlite3)")
+        if path:
+            try:
+                self.store.backup(Path(path))
+                self.statusBar().showMessage("Full backup created", 6000)
+            except Exception as exc:
+                QMessageBox.critical(self, "Backup failed", str(exc))
 
     def open_data_folder(self):
         try:
@@ -2066,13 +2058,13 @@ class TrackerWindow(QMainWindow):
         except (AttributeError, OSError) as exc:
             QMessageBox.warning(self, "Could not open folder", str(exc))
 
-    def reload_workbook(self):
-        if QMessageBox.question(self, "Reload workbook", "Reload data from disk and discard any external changes not saved by this app?") != QMessageBox.StandardButton.Yes:
+    def reload_database(self):
+        if QMessageBox.question(self, "Reload database", "Read the latest saved data from disk?") != QMessageBox.StandardButton.Yes:
             return
         try:
             self.store.load()
             self.refresh_all()
-            self.statusBar().showMessage("Workbook reloaded", 5000)
+            self.statusBar().showMessage("Database reloaded", 5000)
         except Exception as exc:
             QMessageBox.critical(self, "Reload failed", str(exc))
 

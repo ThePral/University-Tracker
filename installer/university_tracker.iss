@@ -1,7 +1,7 @@
 ; Compile through build_university_tracker_installer.bat.
 ; Keep AppId unchanged so later versions upgrade the same installation.
 #ifndef AppVersion
-  #define AppVersion "1.3.0"
+  #define AppVersion "1.4.0"
 #endif
 #ifndef AppSource
   #define AppSource AddBackslash(SourcePath) + "..\build_installer\app\UniversityTrackerQt"
@@ -55,4 +55,4 @@ Name: "{autodesktop}\University Tracker"; Filename: "{app}\UniversityTrackerQt.e
 [Run]
 Filename: "{app}\UniversityTrackerQt.exe"; Description: "Launch University Tracker"; Flags: nowait postinstall skipifsilent
 
-; User workbooks live outside {app} and are never listed in [UninstallDelete].
+; User data lives outside {app} and are never listed in [UninstallDelete].

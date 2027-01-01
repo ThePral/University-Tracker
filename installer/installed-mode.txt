@@ -1,4 +1,4 @@
 University Tracker installed edition.
 The presence of this file beside UniversityTrackerQt.exe enables per-user data storage:
-%LOCALAPPDATA%\University Tracker\Excel_Sheets\universities.xlsx
+%LOCALAPPDATA%\University Tracker\Excel_Sheets\universities.sqlite3
 This file is included only in the installer edition, not in portable builds.

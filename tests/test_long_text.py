@@ -43,7 +43,7 @@ class LongTextTests(unittest.TestCase):
         old = tracker.Workbook()
         old.active.append(["University", "Program Name", "Country", "Required Documents"])
         old.active.append(["Test University", "Science", "Italy", self.record["Required Documents"]])
-        old.save(store.path)
+        old.save(store.legacy_path)
         old.close()
         store.load()
         form = self.display(tracker.RecordDialog(None, store.records[0]))

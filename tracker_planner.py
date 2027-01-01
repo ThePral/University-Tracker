@@ -352,7 +352,7 @@ class Planner(QWidget):
     def update_events(self, events, errors):
         self.events = events
         self.warning.setVisible(bool(errors))
-        self.warning.setText("Check planner data in the workbook for " + ", ".join(sorted(set(errors))))
+        self.warning.setText("Check planner data for " + ", ".join(sorted(set(errors))))
         self.refresh()
 
     def refresh(self, *_):
@@ -475,14 +475,15 @@ class Planner(QWidget):
                                              "university_tracker.ics", "Calendar (*.ics)")
         if path:
             try:
+                self.window_owner.store.check_destination(Path(path))
                 Path(path).write_bytes(calendar_file(events, self.window_owner.lead_days.value()))
                 self.window_owner.statusBar().showMessage(f"Exported {len(events)} calendar entries", 5000)
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 QMessageBox.warning(self, "Cannot export calendar", str(exc))
 
 
 class Lane(QListWidget):
-    """Accept moves only from this board. The workbook remains the source of truth."""
+    """Accept moves only from this board."""
 
     def __init__(self, board, stage):
         super().__init__()

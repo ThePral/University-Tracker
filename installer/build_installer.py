@@ -167,8 +167,9 @@ def main() -> int:
     ])
     if not (PAYLOAD / "UniversityTrackerQt.exe").is_file():
         raise RuntimeError("PyInstaller did not produce UniversityTrackerQt.exe.")
-    if (PAYLOAD / "Excel_Sheets").exists() or any(PAYLOAD.rglob("universities.xlsx")):
-        raise RuntimeError("The installer payload contains a workbook. Remove it before distributing.")
+    if ((PAYLOAD / "Excel_Sheets").exists() or any(PAYLOAD.rglob("*.xlsx"))
+            or any(PAYLOAD.rglob("*.sqlite3*"))):
+        raise RuntimeError("The installer payload contains personal data. Remove it before distributing.")
     copy_dependency_licenses()
     print("Compiling the setup wizard...", flush=True)
     run([str(compiler), "/Qp", f"/DAppVersion={version}", f"/DAppSource={PAYLOAD}",

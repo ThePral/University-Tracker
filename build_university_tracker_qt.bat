@@ -25,18 +25,10 @@ if errorlevel 1 goto error
 %PYTHON_CMD% -m PyInstaller --noconfirm --clean --windowed --onefile --name UniversityTrackerQt --distpath dist_qt --workpath build_qt --specpath build_qt --collect-all PySide6 university_tracker_qt.py
 if errorlevel 1 goto error
 
-rem Seed a fresh build folder with the existing workbook, without replacing user data.
-if exist "Excel_Sheets\universities.xlsx" (
-  if not exist "dist_qt\Excel_Sheets\universities.xlsx" (
-    if not exist "dist_qt\Excel_Sheets" mkdir "dist_qt\Excel_Sheets"
-    copy "Excel_Sheets\universities.xlsx" "dist_qt\Excel_Sheets\universities.xlsx" >nul
-  )
-)
-
 echo.
 echo Build complete!
 echo EXE location: %~dp0dist_qt\UniversityTrackerQt.exe
-echo Keep the Excel_Sheets folder beside the EXE to use your workbook.
+echo Distribute only the EXE. The Excel_Sheets folder contains personal data.
 pause
 exit /b 0
 

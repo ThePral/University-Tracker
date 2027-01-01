@@ -26,7 +26,8 @@ def checklist_items(raw):
         return []
     items = json.loads(raw)
     if not isinstance(items, list) or not all(
-        isinstance(item, dict) and item.keys() == {"title", "notes", "ready"}
+        isinstance(item, dict) and item.keys() - {"token"} == {"title", "notes", "ready"}
+        and ("token" not in item or isinstance(item["token"], str) and re.fullmatch("[0-9a-f]{32}", item["token"]))
         and isinstance(item.get("title"), str)
         and isinstance(item.get("notes"), str) and isinstance(item.get("ready"), bool)
         for item in items
@@ -151,8 +152,9 @@ class Checklist(QWidget):
         if items:
             self.tasks.setCurrentRow(0)
 
-    def append(self, title, notes="", ready=False):
+    def append(self, title, notes="", ready=False, token=None):
         task = QListWidgetItem(title)
+        task.setData(Qt.ItemDataRole.UserRole + 1, token)
         task.setData(Qt.ItemDataRole.UserRole, notes)
         task.setCheckState(Qt.CheckState.Checked if ready else Qt.CheckState.Unchecked)
         self.tasks.addItem(task)
@@ -210,7 +212,8 @@ class Checklist(QWidget):
     def items(self):
         return [
             {"title": task.text().strip(), "notes": task.data(Qt.ItemDataRole.UserRole),
-             "ready": task.checkState() == Qt.CheckState.Checked}
+             "ready": task.checkState() == Qt.CheckState.Checked,
+             **({"token": token} if (token := task.data(Qt.ItemDataRole.UserRole + 1)) else {})}
             for task in (self.tasks.item(i) for i in range(self.tasks.count()))
         ]
 
@@ -501,7 +504,7 @@ class ProgramReader(TextWindow):
                     items = checklist_items(self.record.get(CHECKLISTS.get(name)))
                 except ValueError:
                     items = []
-                    rows.append(field_html(CHECKLISTS[name], "Check checklist data in the workbook."))
+                    rows.append(field_html(CHECKLISTS[name], "Check the imported checklist data."))
                 if self.record.get(name) or items:
                     rows.append(field_html(name, self.record.get(name, ""), items, dark))
             if not rows:

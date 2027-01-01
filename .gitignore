@@ -5,8 +5,9 @@
 UniversityTracker-Setup-*.exe
 UniversityTracker-Setup-*.exe.sha256
 
-# Local workbooks, backups and shortlist exports
+# Local databases, workbooks, backups and shortlist exports
 Excel_Sheets/
+*.sqlite3*
 *.xlsx
 *.xlsm
 university_tracker_export*.csv

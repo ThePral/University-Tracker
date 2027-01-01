@@ -2,9 +2,11 @@
 
 A Windows desktop application for organizing university and graduate program applications. Keep your shortlist, admission requirements, deadlines, funding options, and application progress together in a blue-themed interface built with Python and PySide6.
 
-Your records are stored locally in an Excel workbook. You can use the application without installing Microsoft Excel, and the Windows installer includes Python and the application's dependencies.
+Programs, attachments and document versions are stored in a local SQLite database. You can use the application without installing Microsoft Excel, and the Windows installer includes Python and the application's dependencies.
 
-**Current version:** 1.3.0
+**Current version** 1.4.0
+
+**Upgrading from v1.3 or earlier?** Back up `universities.xlsx` and close the old app first. The first launch with no database imports your workbook from the same data folder. It leaves the workbook in place. Future saves go to SQLite.
 
 ## Features
 
@@ -21,7 +23,7 @@ Your records are stored locally in an Excel workbook. You can use the applicatio
 - Choose **Add item** or right-click a program in Applications or Board and choose **Add task or date**. Link a task, scholarship, document submission, interview, enrollment, deposit or other deadline to the program. Tasks can have no due date.
 - Edit the primary application deadline from Calendar or the program form. Clear it in the form. Applied, accepted, rejected and withdrawn programs leave the application deadline list. Their separate tasks and milestones stay visible until completed or removed.
 - Choose **Complete** to finish an item. Enable **Show completed** to find it and choose **Reopen**. Removing a planner item bypasses the program recycle bin.
-- In **Settings → Calendar reminders**, enable desktop notifications and choose a default lead time (7 days initially). Choose **Custom** for an individual item, enter 0 for the due date only, or choose **Off**. When running, the app checks once a minute for newly due reminders and sends an alert on the due date. Notification delivery depends on Windows settings. Exiting the app stops notifications.
+- In **Settings → Calendar and document reminders**, enable desktop notifications and choose a default lead time (7 days initially). Choose **Custom** for an individual item, enter 0 for the due date only, or choose **Off**. When running, the app checks once a minute for newly due reminders and sends an alert on the due date. Notification delivery depends on Windows settings. Exiting the app stops notifications.
 - **Export .ics** writes all open dated items, including program names, notes and configured reminders, regardless of the current view or filter. Import this one-time snapshot into another calendar for all-day events. Changes in the tracker require a fresh export.
 
 ### Application board
@@ -61,7 +63,15 @@ Multiline fields grow from four to twelve lines, then scroll. Choose **Expand** 
 1. Open **Admission** in an application form and choose **Checklist** next to **Required Documents** or **Bachelor's Prerequisites**.
 2. Type an item and press Enter, or choose **Add from text** to copy each distinct, nonempty line from the Text tab. The original description stays intact. Later edits to the description and checklist are independent.
 3. Select an item to rename it or enter requirements and notes. Tick the checkbox to update the progress bar.
-4. Choose **Apply** to return to the form, then **Save** to write the program to the workbook. **Cancel** in the expanded editor discards the changes made there.
+4. Choose **Apply** to return to the form, then **Save** to save the program to the database. **Cancel** in the expanded editor discards the changes made there.
+
+### Documents
+
+- Right-click a single program in **Applications** and choose **Manage documents**. Drop files into the page or choose **Add files**. Each file can be up to 50 MB. The tracker saves a copy, so later changes to the original stay separate.
+- Choose **All programs** to see the shared library. Search by name or filename and filter by category. **Link** a file to multiple programs or to individual **Required Documents** checklist items. You decide when to mark each item ready.
+- Choose **Edit details** to name a document, categorize it or set an expiry date. Expiry alerts use the default desktop notification lead time while the app is running. Document expiry dates are separate from the Calendar and its exports.
+- Choose **New version** to retain earlier revisions. Select any version to **Preview** a PDF, common image or short text file, or **Save copy** to extract the original bytes.
+- **Unlink** keeps the file in the library. Removing a checklist item leaves its file linked to the program. Purging a program removes its links. **Delete** in Documents immediately removes all versions and links for that document, bypassing the program recycle bin.
 
 ### Program comparison
 
@@ -73,16 +83,15 @@ Click a program in **Compare → Your shortlist** to select it. Click it again t
 
 - Choose **Light**, **Dark** or **System** in Settings. The button beside the UNI TRACKER logo collapses the sidebar to icons.
 - **Recycle bin** retains deleted records, including notes, checklist progress, favorites and pins. Select records to restore or delete permanently. A record matching an active university, program and country stays in the bin until the conflict is resolved.
-- **Automatic backups** keep the previous workbook in `Excel_Sheets/Backups` before each overwrite. The first save creates the workbook. Choose **Every save** (default), **Once a day** (before the first overwrite that day) or **Off**. Retain 5, 10 (default), 20 or 50 automatic copies. Older automatic copies rotate after a successful backup and save.
-- **Restore backup** replaces both active and deleted records. It backs up the current workbook first even if automatic backups are off. Existing backups may contain permanently deleted programs. Keep separate manual backups on another drive for protection against disk loss.
+- **Automatic backups** keep the previous database in `Excel_Sheets/Backups` before each overwrite. All document versions are included, so allow enough free disk space. Choose **Every save** (default), **Once a day** (before the first overwrite that day) or **Off**. Retain 5, 10 (default), 20 or 50 automatic copies. Older automatic copies rotate after a successful backup and save.
+- **Restore backup** replaces active and deleted records, attachments, links and version history. It backs up the current database first even if automatic backups are off. Existing backups may contain permanently deleted programs. Keep separate manual backups on another drive for protection against disk loss.
 
 ### Data tools
 
-- Import programs from CSV, with the option to update matching records or skip duplicates.
-- Export the currently filtered shortlist to CSV.
-- Create a dated backup of the workbook.
-- Open the folder containing your data.
-- Reload records after making changes to the workbook outside the app.
+- **Import Excel or CSV** merges active rows. Choose whether to update matching records or skip them. This also works with previous Excel backups. The hidden recycle bin is only imported during initial migration.
+- **Export Excel** groups programs by country and includes a hidden recycle bin if needed. **Export CSV** saves just the filtered shortlist. Both omit attached files and version history.
+- **Create backup** saves a complete SQLite copy. Use **Choose backup** to restore it, including when moving to a new computer. This replaces the destination data. Settings such as theme and notification preferences stay local to each installation.
+- **Open folder** shows the data folder. **Reload data** reads changes saved from another window. The tracker blocks stale saves to avoid overwriting newer changes.
 
 ## Install on Windows
 
@@ -95,7 +104,7 @@ The installer supports **Windows 10 version 1809 or newer and Windows 11**, on s
 
 Installation is for the current Windows user and does not require administrator rights. Python, Excel, and Inno Setup are not required on the recipient's computer.
 
-Each user starts with an empty tracker. The installer does not include the developer's workbook or shortlist.
+New users start with an empty tracker. The installer excludes personal databases, workbooks and attachments.
 
 ## Run from source
 
@@ -116,31 +125,23 @@ The requirements file includes PySide6, openpyxl, and PyInstaller. The commands 
 3. Use **Applications** to search, filter, and update your shortlist.
 4. Open **Board** to change stages or **Calendar** to track tasks and deadlines.
 5. Use **Compare** to evaluate up to four programs together.
-6. Create workbook backups from **Data tools** as your shortlist develops.
-
-Saved records are grouped into workbook sheets by country. The workbook is created when you first save data.
+6. Open **Documents** to attach files. Keep a separate full backup from **Data tools**.
 
 ## Data storage
 
-| How you run the app | Workbook location |
+| How you run the app | Database location |
 | --- | --- |
-| Installed Windows app | `%LOCALAPPDATA%\University Tracker\Excel_Sheets\universities.xlsx` |
-| Portable executable | `Excel_Sheets\universities.xlsx` beside `UniversityTrackerQt.exe` |
-| Python source | `Excel_Sheets\universities.xlsx` in the project folder |
+| Installed Windows app | `%LOCALAPPDATA%\University Tracker\Excel_Sheets\universities.sqlite3` |
+| Portable executable | `Excel_Sheets\universities.sqlite3` beside `UniversityTrackerQt.exe` |
+| Python source | `Excel_Sheets\universities.sqlite3` in the project folder |
 
-Use **Data tools → Open data folder** to find the workbook used by your running copy.
+Use **Data tools → Open folder** to find your data. The folder keeps its historical name for compatibility. The installed app preserves personal data on upgrade and uninstall.
 
-Version 1.3.0 reads earlier workbooks directly. It stores extra dates and tasks as JSON in **Planner Items**. **Application Reminder Days** stores the primary deadline's custom lead time, with a blank for the default and -1 for off. Each program's planner list must fit in one Excel cell (32,767 characters). Use the app to edit these columns. Backups and restored records include planner data. Duplicating a program starts it with an empty planner list.
+The tracker creates the database on the first save or during migration. Initial migration includes the hidden recycle bin, planner entries, checklist data, favorites and pins. If validation fails, correct a copy of the workbook before retrying. After migration the workbook no longer syncs with the app. Earlier Excel backups stay on disk separately from SQLite backups.
 
-The workbook also keeps **Favorite** and **Pinned** columns (Yes or blank) and a hidden `_TrackerRecycleBin` sheet when deleted programs exist. Earlier releases may treat deleted programs as active or discard new fields. Back up the workbook before opening it with an older version.
+The database and its backups contain unencrypted copies of your documents. Store them privately. Avoid sharing the data folder with anyone who should not see your records. See the [quick-start guide](installer/QUICK_START.txt) for moving to another computer.
 
-Checklists use the columns introduced in v1.1.0. **Document Checklist** and **Prerequisite Checklist** store task names, notes, and completion states as JSON. Use the app to edit these columns. Earlier versions may discard them when saving, so make a backup before switching versions. Each text field and each serialized checklist must fit in one Excel cell (32,767 characters).
-
-Installed application files and personal data live in separate folders. Upgrading or uninstalling the installed app preserves your workbook. Uninstall through **Windows Settings → Apps**.
-
-Close `universities.xlsx` in Excel before saving changes from University Tracker, because an open workbook may be locked. If you edit the workbook directly, save and close it, then use **Data tools → Reload data**.
-
-For instructions on moving an existing workbook from a portable copy into an installed copy, see [the quick-start guide](installer/QUICK_START.txt).
+For spreadsheet compatibility, each field and each serialized checklist or planner list is still limited to 32,767 characters. Use the app to edit the **Document Checklist**, **Prerequisite Checklist** and **Planner Items** JSON columns. Checklist items linked to files include an identifier that keeps links intact when you rename the item. Duplicating a program starts it without planner items or file links.
 
 ## CSV import and export
 
@@ -158,7 +159,7 @@ Country,University,Program Name,Degree Level,Application Status,Application Dead
 Italy,Example University,MSc Computer Science,Master's,Researching,2027-02-15,High
 ```
 
-Use `YYYY-MM-DD` for deadline dates. During import, you can choose to update or skip existing records with the same university and program name. Updates preserve columns omitted from the CSV. A blank cell in an included column clears its previous value. Exporting writes all supported fields, including checklist data, for the applications currently included by your filters.
+Use `YYYY-MM-DD` for deadline dates. During import, you can choose to update or skip existing records with the same university, program name and country. Updates preserve columns omitted from the CSV. A blank cell in an included column clears its previous value. Exporting writes all supported fields, including checklist data, for the applications currently included by your filters.
 
 ## Keyboard shortcuts
 
@@ -171,7 +172,7 @@ Use `YYYY-MM-DD` for deadline dates. During import, you can choose to update or 
 | `Ctrl+F` | Search applications, or find text in the expanded editor or reader |
 | `F3` / `Shift+F3` | Find next or previous match in the editor or reader |
 | `F11` | Toggle full screen in the editor or reader |
-| `Ctrl+I` | Import programs from CSV |
+| `Ctrl+I` | Import programs from Excel or CSV |
 | `Ctrl+E` | Export the filtered shortlist to CSV |
 | `Ctrl+D` | Duplicate a selected program |
 | `Delete` | Move selected rows to the recycle bin when the Applications table has focus |
@@ -192,7 +193,7 @@ The executable is created at:
 dist_qt/UniversityTrackerQt.exe
 ```
 
-If a workbook exists in the source folder's `Excel_Sheets` directory, the portable builder copies it into the output folder when no output workbook already exists. For a blank portable distribution, share the executable without that data folder.
+The portable builder leaves personal files in place. Distribute only the executable. For an upgrade, place it beside your existing `Excel_Sheets` folder.
 
 ### Windows installer
 
@@ -222,7 +223,9 @@ Publish the setup executable and its checksum as GitHub Release assets. Keep gen
 ## Project structure
 
 ```text
-university_tracker_qt.py                  Main Qt application and workbook storage
+university_tracker_qt.py                  Main Qt application and spreadsheet exchange
+tracker_storage.py                        SQLite transactions, migration, backups and document storage
+tracker_documents.py                      Shared document library, previews and expiry alerts
 tracker_details.py                        Expanded editor, checklists, and reader
 tracker_workspace.py                      Icons, charts, global search, themes, and table preferences
 tracker_planner.py                        Calendar, task editor, and application board
@@ -237,6 +240,7 @@ installer/
     QUICK_START.txt                      Installed application guide
 tests/
     test_installer_storage.py            Source, portable, and installed storage checks
+    test_documents.py                    Migration, recovery, links, versions and PDF preview
     test_long_text.py                    Editing, reading, and workbook compatibility checks
     test_workspace.py                    Workspace preferences, search, backups, and recovery
     test_planner.py                      Calendar, reminders, export, and board interactions
@@ -250,4 +254,4 @@ With the Python dependencies installed, run:
 python -m unittest discover -s tests -v
 ```
 
-These tests use temporary workbooks and offscreen Qt windows. They cover storage locations, editing and canceling drafts, checklist persistence, reading mode, preview settings, import compatibility, oversized entries, chart filtering, global search, saved preferences, recovery, calendar editing, reminders, export and board moves.
+These tests use temporary databases, workbooks and offscreen Qt windows. They cover storage locations, editing and canceling drafts, checklist persistence, reading mode, preview settings, import compatibility, oversized entries, chart filtering, global search, saved preferences, recovery, calendar editing, reminders, export and board moves.

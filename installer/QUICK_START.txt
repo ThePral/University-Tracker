@@ -19,16 +19,25 @@ planner item bypasses the program recycle bin.
 Enable desktop notifications in Settings. The app must be running to send them.
 Export .ics includes all open dated items, notes and configured reminders.
 Import it into another calendar for an all-day snapshot.
-Back up your workbook before switching versions. Older versions may discard
-planner entries when saving.
+
+DOCUMENTS
+Right-click one application and choose Manage documents, then drag files into
+the page. With All programs selected, new files go to the shared library.
+Use Link to reuse a file across programs or link it to a Required Documents
+checklist item. Linking a file leaves the checklist status unchanged.
+Use Edit details to set a category or expiry date. Desktop notifications
+use the default lead time in Settings while the app is open.
+Add a New version to keep earlier copies. Select a version to preview PDFs,
+images or short text files, or use Save copy. Each file can be up to 50 MB.
 
 RECOVERY
-Delete moves programs to the recycle bin. Restore them from the sidebar.
-Before replacing your workbook, the app saves a copy in Excel_Sheets\Backups.
-Settings lets you restore a copy, change how often backups run, and set how
-many copies to keep. The default is the previous 10 versions. Backups may
-include deleted programs. Keep a separate copy before using older versions,
-which may bring deleted records back or discard favorites and pins.
+Restore deleted programs from Recycle bin. Removing a program permanently
+leaves shared files in Documents. Deleting a document removes every version
+and link immediately. Existing backups may still contain deleted data.
+Settings lets you restore automatic backups, change their frequency and
+choose how many copies to keep. By default the app keeps the previous 10
+database copies in Excel_Sheets\Backups. These include all document versions
+and may take considerable space. Protect backups like the original files.
 
 READING AND EDITING
 Select a program in Applications and choose View details to read all saved
@@ -42,26 +51,27 @@ Check items off and add requirements or notes. Choose Apply, then Save in
 the program form. Older versions may discard checklist data when saving.
 
 YOUR DATA
-Each Windows user has a separate workbook, stored at:
-%LOCALAPPDATA%\University Tracker\Excel_Sheets\universities.xlsx
+The installed app stores your programs and attachments in a local SQLite file.
+%LOCALAPPDATA%\University Tracker\Excel_Sheets\universities.sqlite3
 
-The tracker starts empty. Add programs in the app, or use Data tools > Import
-programs to import a CSV. The app creates the workbook when you save a program.
-Data tools > Open data folder opens your workbook folder.
-Close the workbook in Excel before saving from University Tracker.
+Back up your old universities.xlsx before upgrading. On first use without a
+database, the app imports this workbook from the same folder, including the
+recycle bin. The original stays unchanged. Later Excel edits do not sync.
+Use Data tools to import active rows from Excel or CSV or export programs.
+Spreadsheets omit attachments. The database and backups are unencrypted.
 
 UPGRADES AND UNINSTALLING
-Running a newer installer updates the application. Your workbook is stored
-separately and is kept when you upgrade or uninstall University Tracker.
+Running a newer installer updates the application and keeps your data.
 Uninstall through Windows Settings > Apps > Installed apps.
 
-MOVING AN EXISTING WORKBOOK FROM A PORTABLE COPY
-1. Use Data tools > Create backup to make a backup of the original workbook.
-2. In the installed application, use Data tools > Open data folder.
-3. Close University Tracker and Excel.
-4. Copy the original universities.xlsx into the opened folder. Back up any
-   workbook already there before replacing it.
-5. Start University Tracker again.
+MOVING TO ANOTHER COMPUTER OR INSTALLED COPY
+1. In the source app, use Data tools > Create backup.
+2. Transfer the .sqlite3 backup privately to the destination computer.
+3. Use Data tools > Choose backup to replace the destination database.
+   The tracker backs up an existing database before replacing it.
+For an older portable version, copy universities.xlsx into the installed
+data folder before first save. If a database already exists, import active
+programs from the workbook instead.
 
-No personal shortlist or workbook from the person building this installer is
+No personal database or workbook from the person building this installer is
 included. Third-party dependency license files are in ThirdPartyLicenses.

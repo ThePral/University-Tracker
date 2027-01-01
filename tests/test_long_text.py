@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QTabWidget
 
@@ -33,6 +33,9 @@ class LongTextTests(unittest.TestCase):
                             "Required Documents": "• Passport\n2. Transcript\n\n• Passport"})
 
     def display(self, widget):
+        # Clean up Qt objects before the interpreter tears down QApplication.
+        self.addCleanup(self.app.sendPostedEvents, None, QEvent.Type.DeferredDelete)
+        self.addCleanup(widget.deleteLater)
         self.addCleanup(widget.close)
         widget.show()
         self.app.processEvents()

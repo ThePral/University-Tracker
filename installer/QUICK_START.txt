@@ -20,6 +20,26 @@ Enable desktop notifications in Settings. The app must be running to send them.
 Export .ics includes all open dated items, notes and configured reminders.
 Import it into another calendar for an all-day snapshot.
 
+DECISION TOOLS
+In Eligibility, choose Edit profile and enter your GPA, scale and test scores.
+The app flags unclear requirements and mismatched GPA scales for review.
+Check test versions and admissions rules with the university. The option to
+accept either IELTS or TOEFL applies to all programs.
+
+In Budget, double-click a program and enter its duration and a single currency.
+Confirm the payment periods and mark awards as confirmed or pending. Enter
+zero for free tuition or housing. Other blank amounts count as zero. Paid fees
+stay in the total. Annual amounts are prorated monthly. Include pending shows
+an alternative scenario. No automatic currency conversion takes place.
+Budget estimates are saved separately from the original program form.
+
+In Compare, select two to four programs and choose Weighted comparison.
+Change a weight to see the ranking update. Zero disables a criterion.
+Missing values exclude the criterion for all selected programs. Mixed
+currencies exclude net cost. The remaining weights share 100 points.
+Use Save weights to remember your choices. Scores in your applicant profile
+and saved weights stay on this device. Database backups include your budgets.
+
 DOCUMENTS
 Right-click one application and choose Manage documents, then drag files into
 the page. With All programs selected, new files go to the shared library.

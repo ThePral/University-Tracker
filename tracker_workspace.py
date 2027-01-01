@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (
 
 # All paths share a 24-unit view box. Rasterize at multiple scales for Qt's high-DPI icons.
 PATHS = {
+    "Eligibility": "M4 4h16v16H4z M8 12l3 3 6-7",
+    "Budget": "M4 6l13-3v3 M3 6h18v14H3z M21 11h-7v5h7 M17 13.5h1",
     "Documents": "M3 6h7l2 3h9v11H3z M7 13h10 M7 16h6",
     "Board": "M3 4h5v15H3z M10 4h5v10h-5z M17 4h5v13h-5z",
     "Calendar": "M3 5h18v16H3z M7 3v4 M17 3v4 M3 10h18 M8 15l3 3 5-5",
@@ -327,9 +329,9 @@ QFrame#panel QScrollArea QWidget {background: transparent;}
 QFrame#panel QScrollArea QScrollBar::handle:vertical {background:#94A9C5;}
 QPushButton#chartBar {text-align:left; border:none; border-radius:6px; background:transparent; color:#24425F;}
 QPushButton#chartBar:hover, QPushButton#chartBar:focus {background:#E9F2FF;}
-#sidebar QPushButton#navButton {padding:8px 11px; text-align:left;}
+#sidebar QPushButton#navButton {padding:6px 11px; text-align:left;}
 #sidebar QPushButton#navButton:checked {background:#2465D8; color:white;}
-#sidebar QPushButton#navButton[compact="true"] {padding:8px 0; text-align:center;}
+#sidebar QPushButton#navButton[compact="true"] {padding:6px 0; text-align:center;}
 #sidebar QLabel#brand {color:white; font-size:14pt; font-weight:700; letter-spacing:1px;}
 #sidebar QPushButton#sidebarToggle {border:0; background:#193F64; border-radius:7px; padding:8px;}
 #sidebar QPushButton#sidebarToggle:hover {background:#275589;}

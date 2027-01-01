@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 import os
 import re
 import sys
@@ -23,6 +22,10 @@ from PySide6.QtWidgets import (
     QTabWidget, QTableWidget, QTableWidgetItem, QListWidget, QListWidgetItem,
     QCheckBox, QSpinBox, QSystemTrayIcon, QSplitter, QTextBrowser, QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
+from tracker_budget import BUDGET, comparison as budget_comparison, read_budget
+from tracker_budget_ui import Budgets
+from tracker_decision import checks, verdict
+from tracker_decision_ui import Eligibility, WeightedComparison, load_profile
 from tracker_documents import Documents, expiry_reminders
 from tracker_storage import Database, FILE_NAME, Program, temporary_path
 from tracker_schedule import PLANNER_FIELDS, reminder_batch, schedule, validate_plan
@@ -34,7 +37,7 @@ from tracker_details import (
 )
 
 APP_NAME = "University Tracker"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 FLAGS = ("Favorite", "Pinned")
 TRASH_SHEET = "_TrackerRecycleBin"
 DELETED = "Deleted at"
@@ -54,7 +57,7 @@ HEADERS = [
     "Monthly / Annual Stipend", "Stipend Currency", "Estimated Living Cost",
     "Living Cost Currency", "Other Funding Conditions", "Application Portal", "Research Areas",
     "Potential Supervisors", "Research Fit", "University Ranking", "Priority",
-    "Application Status", "Deadline Reminder", "Notes", "Last Checked", *CHECKLISTS.values(), *FLAGS, *PLANNER_FIELDS,
+    "Application Status", "Deadline Reminder", "Notes", "Last Checked", *CHECKLISTS.values(), *FLAGS, *PLANNER_FIELDS, BUDGET,
 ]
 GROUPS = {
     "University": ["Country", "University", "City", "University Type", "University Website",
@@ -95,7 +98,8 @@ TERMINAL = {"Applied", "Accepted", "Rejected", "Withdrawn"}
 TEXT_FIELDS = {"International Student Notes", "Other English Requirements", "Bachelor's Prerequisites",
                "Required Documents", "Other Funding Conditions", "Assistantship Details",
                "Research Areas", "Potential Supervisors", "Deadline Reminder", "Notes"}
-COMPARE_FIELDS = ["Degree Level", "Application Deadline", "Application Status", "Minimum GPA",
+COMPARE_FIELDS = ["Degree Level", "Application Deadline", "Application Status",
+                  "Eligibility checks", "Budget period", "Estimated expenses", "Confirmed funding", "Net cost", "Minimum GPA",
                   "GPA Scale", "IELTS Requirement", "TOEFL Requirement", "Tuition Fee",
                   "Tuition Currency", "Application Fee", "Application Fee Currency",
                   "Scholarship Available?", "Scholarship Name", "Funding Type", "Funding Amount",
@@ -241,6 +245,7 @@ def record_key(record: dict) -> tuple[str, str, str]:
 
 def validate_cells(record):
     validate_plan(record)
+    read_budget(record)
     for name, value in record.items():
         if isinstance(value, str) and len(value) > CELL_LIMIT:
             raise ValueError(f"{name} exceeds Excel’s {CELL_LIMIT:,}-character limit. Please shorten it.")
@@ -454,7 +459,7 @@ class RecordDialog(QDialog):
         self.setMinimumSize(760, 540)
         self.resize(840, 700)
         self.fields: dict[str, QWidget] = {}
-        self.metadata = {key: (record or {}).get(key, "") for key in (*FLAGS, *PLANNER_FIELDS)}
+        self.metadata = {key: (record or {}).get(key, "") for key in (*FLAGS, *PLANNER_FIELDS, BUDGET)}
         self.checklists = {key: (record or {}).get(key, "") for key in CHECKLISTS.values()}
         self.check_buttons = {}
         outer = QVBoxLayout(self)
@@ -620,8 +625,8 @@ class TrackerWindow(QMainWindow):
         sidebar = self.sidebar = QFrame()
         sidebar.setObjectName("sidebar")
         side = QVBoxLayout(sidebar)
-        side.setContentsMargins(12, 22, 12, 18)
-        side.setSpacing(5)
+        side.setContentsMargins(12, 16, 12, 12)
+        side.setSpacing(3)
         brand_row = QHBoxLayout()
         self.brand = QLabel("UNI TRACKER")
         self.brand.setObjectName("brand")
@@ -637,7 +642,7 @@ class TrackerWindow(QMainWindow):
         side.addSpacing(10)
         self.nav_buttons = {}
         for name in ("Dashboard", "Applications", "Board", "Calendar", "Deadlines",
-                     "Compare", "Documents", "Data tools", "Recycle bin", "Settings"):
+                     "Eligibility", "Budget", "Compare", "Documents", "Data tools", "Recycle bin", "Settings"):
             if name == "Data tools":
                 side.addSpacing(12)
             nav = button("", lambda _, page=name: self.navigate(page), "navButton")
@@ -1053,6 +1058,10 @@ class TrackerWindow(QMainWindow):
         self._build_applications(self.pages["Applications"].layout())
         self._build_deadlines(self.pages["Deadlines"].layout())
         self._build_compare(self.pages["Compare"].layout())
+        self.eligibility = Eligibility(self)
+        self.pages["Eligibility"].layout().addWidget(self.eligibility)
+        self.budgets = Budgets(self)
+        self.pages["Budget"].layout().addWidget(self.budgets)
         self.documents = Documents(self, DeadlinePickerWidget)
         self.pages["Documents"].layout().addWidget(self.documents)
         tools = QScrollArea()
@@ -1290,7 +1299,7 @@ class TrackerWindow(QMainWindow):
         layout.addWidget(panel, 1)
 
     def _build_compare(self, layout):
-        intro = QLabel("Choose up to four programs to compare admissions, cost, funding, and research fit.")
+        intro = QLabel("Select up to four programs. Choose two or more to rank them by your priorities.")
         intro.setObjectName("hint")
         layout.addWidget(intro)
         split = QHBoxLayout()
@@ -1298,7 +1307,7 @@ class TrackerWindow(QMainWindow):
         left.setObjectName("panel")
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(16, 16, 16, 16)
-        left_layout.addWidget(self._section_title("Your shortlist", "Click rows to select or deselect programs (up to four)"))
+        left_layout.addWidget(self._section_title("Your shortlist", "Click a row to toggle selection"))
         self.compare_list = QListWidget()
         self.compare_list.setObjectName("compareList")
         self.compare_list.setAlternatingRowColors(True)
@@ -1311,22 +1320,24 @@ class TrackerWindow(QMainWindow):
         self.compare_selection_hint = QLabel("0 of 4 selected")
         self.compare_selection_hint.setObjectName("hint")
         left_layout.addWidget(self.compare_selection_hint)
-        compare_button = QPushButton("Compare selected")
-        compare_button.setObjectName("primaryButton")
-        compare_button.clicked.connect(self.update_comparison)
-        left_layout.addWidget(compare_button)
+        self.weighted_button = button("Weighted comparison…", self.weighted_comparison, "primaryButton")
+        self.weighted_button.setToolTip("Select two to four programs to rank them")
+        self.weighted_button.setEnabled(False)
+        left_layout.addWidget(self.weighted_button)
+        left_layout.addWidget(button("Clear selection", self.compare_list.clearSelection))
         split.addWidget(left, 1)
         right = QFrame()
         right.setObjectName("panel")
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(16, 16, 16, 16)
-        right_layout.addWidget(self._section_title("Side-by-side", "Key decision details"))
+        right_layout.addWidget(self._section_title("Side-by-side", "Net cost uses confirmed funding for the full program"))
         self.comparison_table = self._table(["DETAIL", "SELECT PROGRAMS"])
+        self.comparison_table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.comparison_table.horizontalHeader().setMinimumHeight(62)
         self.comparison_table.setRowCount(len(COMPARE_FIELDS))
         for row, field in enumerate(COMPARE_FIELDS):
             self.comparison_table.setItem(row, 0, QTableWidgetItem(field))
-        prompt = QTableWidgetItem("Choose programs in the list, then click Compare selected.")
+        prompt = QTableWidgetItem("Choose programs from the shortlist.")
         prompt.setToolTip(prompt.text())
         self.comparison_table.setItem(0, 1, prompt)
         self._format_comparison_table()
@@ -1380,6 +1391,7 @@ class TrackerWindow(QMainWindow):
         label.setObjectName("sectionTitle")
         note = QLabel(subtitle)
         note.setObjectName("hint")
+        note.setWordWrap(True)
         box.addWidget(label)
         box.addWidget(note)
         return wrapper
@@ -1436,6 +1448,8 @@ class TrackerWindow(QMainWindow):
                      "Calendar": "Plan tasks, applications and other important dates",
                      "Deadlines": "Stay ahead of important application dates",
                      "Compare": "Make informed choices side by side",
+                     "Eligibility": "Check your profile against recorded admission requirements",
+                     "Budget": "Compare costs and funding within each currency",
                      "Documents": "Keep versions, track expiry dates and reuse files across applications",
                      "Data tools": "Import, export and manage your local database",
                      "Recycle bin": "Restore deleted programs or remove them from this database",
@@ -1681,48 +1695,47 @@ class TrackerWindow(QMainWindow):
             table.item(row, 0).setData(Qt.ItemDataRole.UserRole + 1, event)
 
     def refresh_compare_choices(self):
-        selected_keys = {
-            item.data(Qt.ItemDataRole.UserRole)
-            for item in self.compare_list.selectedItems()
-        }
+        selected = {item.data(Qt.ItemDataRole.UserRole) for item in self.compare_list.selectedItems()}
+        self.compare_list.blockSignals(True)
         self.compare_list.clear()
-        occurrences: dict[tuple[str, str, str], int] = {}
         for record in self.store.records:
-            label = f"{record.get('University', 'University')}  ·  {record.get('Program Name', 'Program')} ({record.get('Country', '')})"
-            identity = record_key(record)
-            occurrence = occurrences.get(identity, 0)
-            occurrences[identity] = occurrence + 1
-            selection_key = json.dumps([*identity, occurrence], ensure_ascii=False, separators=(",", ":"))
+            label = f"{record.get('University', '')}  ·  {record.get('Program Name', '')} ({record.get('Country', '')})"
             item = QListWidgetItem(label)
-            item.setData(Qt.ItemDataRole.UserRole, selection_key)
+            item.setData(Qt.ItemDataRole.UserRole, record.uid)
             item.setToolTip(label)
             self.compare_list.addItem(item)
-            item.setSelected(selection_key in selected_keys)
+            item.setSelected(record.uid in selected)
+        self.compare_list.blockSignals(False)
         self._compare_selection_changed()
 
     def _compare_selection_changed(self):
-        if not hasattr(self, "compare_list"):
-            return
         count = len(self.compare_list.selectedItems())
-        self.compare_selection_hint.setText(f"{count} of 4 selected")
+        self.compare_selection_hint.setText(f"{count} of 4 selected" if count <= 4 else "Select at most four programs")
+        self.weighted_button.setEnabled(2 <= count <= 4)
+        if count <= 4:
+            self.update_comparison()
+        else:
+            self.comparison_table.clearContents()
+            self.comparison_table.setColumnCount(1)
+            self.comparison_table.setHorizontalHeaderLabels(["Select up to four"])
+
+    def comparison_records(self):
+        selected = {item.data(Qt.ItemDataRole.UserRole) for item in self.compare_list.selectedItems()}
+        return [record for record in self.store.records if record.uid in selected]
+
+    def weighted_comparison(self):
+        records = self.comparison_records()
+        if 2 <= len(records) <= 4:
+            dialog = WeightedComparison(self, records)
+            dialog.exec()
+            dialog.deleteLater()
 
     def update_comparison(self):
-        selected_keys = {
-            item.data(Qt.ItemDataRole.UserRole)
-            for item in self.compare_list.selectedItems()
-        }
-        selected = []
-        occurrences: dict[tuple[str, str, str], int] = {}
-        for record in self.store.records:
-            identity = record_key(record)
-            occurrence = occurrences.get(identity, 0)
-            occurrences[identity] = occurrence + 1
-            selection_key = json.dumps([*identity, occurrence], ensure_ascii=False, separators=(",", ":"))
-            if selection_key in selected_keys:
-                selected.append(record)
+        selected = self.comparison_records()
         if len(selected) > 4:
             QMessageBox.information(self, "Choose up to four", "Deselect programs until four or fewer remain, then compare again.")
             return
+        self.comparison_table.clearContents()
         self.comparison_table.setColumnCount(max(1, len(selected)) + 1)
         self.comparison_table.horizontalHeader().setMinimumHeight(62)
         if selected:
@@ -1736,15 +1749,18 @@ class TrackerWindow(QMainWindow):
         else:
             self.comparison_table.setHorizontalHeaderLabels(["DETAIL", "SELECT PROGRAMS"])
         self.comparison_table.setRowCount(len(COMPARE_FIELDS))
+        profile = load_profile(self.preferences)
+        details = [{**r, **budget_comparison(r), "Eligibility checks": verdict(checks(r, profile))}
+                   for r in selected]
         for row, field in enumerate(COMPARE_FIELDS):
             self.comparison_table.setItem(row, 0, QTableWidgetItem(field))
-            for col, record in enumerate(selected, 1):
+            for col, record in enumerate(details, 1):
                 value = record.get(field, "") or "—"
                 cell = QTableWidgetItem(value)
                 cell.setToolTip(value)
                 self.comparison_table.setItem(row, col, cell)
         if not selected:
-            prompt = QTableWidgetItem("Choose programs in the list, then click Compare selected.")
+            prompt = QTableWidgetItem("Choose programs from the shortlist.")
             prompt.setToolTip(prompt.text())
             self.comparison_table.setItem(0, 1, prompt)
         for column in range(1, self.comparison_table.columnCount()):
@@ -1783,6 +1799,8 @@ class TrackerWindow(QMainWindow):
 
     def refresh_all(self):
         self.documents.refresh()
+        self.budgets.refresh()
+        self.eligibility.refresh()
         self.events, errors = schedule(self.store.records, parse_deadline, TERMINAL)
         self.planner.update_events(self.events, errors)
         if self.current_page == "Board":
@@ -1795,9 +1813,6 @@ class TrackerWindow(QMainWindow):
         self.refresh_backups()
         if hasattr(self, "compare_list"):
             self.refresh_compare_choices()
-            if len(self.compare_list.selectedItems()) <= 4:
-                self.comparison_table.clearContents()
-                self.update_comparison()
 
     def _open_table_record(self, row: int, _column: int):
         table = self.sender()
@@ -1818,6 +1833,8 @@ class TrackerWindow(QMainWindow):
         view_action.setEnabled(len(self._selected_pairs()) == 1)
         plan_action = menu.addAction("Add task or date")
         plan_action.setEnabled(len(self._selected_pairs()) == 1)
+        budget_action = menu.addAction("Plan budget…")
+        budget_action.setEnabled(len(self._selected_pairs()) == 1)
         docs_action = menu.addAction("Manage documents")
         docs_action.setEnabled(len(self._selected_pairs()) == 1)
         edit_action = menu.addAction("Edit selected")
@@ -1834,6 +1851,8 @@ class TrackerWindow(QMainWindow):
             self.view_details()
         elif chosen == plan_action:
             self.planner.open_editor(program_index=self._selected_pairs()[0][0])
+        elif chosen == budget_action:
+            self.budgets.edit_record(self._selected_pairs()[0][1])
         elif chosen == docs_action:
             self.documents.open_program(self._selected_pairs()[0][1].uid)
         elif chosen == edit_action:
@@ -1871,7 +1890,7 @@ class TrackerWindow(QMainWindow):
 
     def _replace_record(self, index: int, item: dict):
         item["Last Checked"] = item.get("Last Checked") or date.today().isoformat()
-        for key in (*FLAGS, *PLANNER_FIELDS):
+        for key in (*FLAGS, *PLANNER_FIELDS, BUDGET):
             item[key] = self.store.records[index].get(key, "")
         self.store.records[index] = Program(item, self.store.records[index].uid)
         self._save_refresh("Program updated")
@@ -1888,7 +1907,7 @@ class TrackerWindow(QMainWindow):
             if QMessageBox.question(self, "Possible duplicate", "Another matching university/program exists. Update that record instead?") != QMessageBox.StandardButton.Yes:
                 return
             index = duplicate
-            for key in (*FLAGS, *PLANNER_FIELDS):
+            for key in (*FLAGS, *PLANNER_FIELDS, BUDGET):
                 item[key] = self.store.records[index].get(key, "")
         item["Last Checked"] = date.today().isoformat()
         self.store.records[index] = Program(item, self.store.records[index].uid)
@@ -1908,7 +1927,7 @@ class TrackerWindow(QMainWindow):
             return
         copy = dict(selected[0][1])
         copy["Last Checked"] = ""
-        copy.update(dict.fromkeys((*FLAGS, *PLANNER_FIELDS), ""))
+        copy.update(dict.fromkeys((*FLAGS, *PLANNER_FIELDS, BUDGET), ""))
         dialog = RecordDialog(self, copy)
         dialog.setWindowTitle("Duplicate program")
         if dialog.exec() == QDialog.DialogCode.Accepted:

@@ -4,7 +4,9 @@ A Windows desktop application for organizing university and graduate program app
 
 Programs, attachments and document versions are stored in a local SQLite database. You can use the application without installing Microsoft Excel, and the Windows installer includes Python and the application's dependencies.
 
-**Current version** 1.4.0
+**Current version** 1.5.0
+
+**Upgrading from v1.4.0?** Keep a full backup before upgrading. The app opens the same SQLite database. Existing programs start without saved budgets, and their original funding fields stay intact.
 
 **Upgrading from v1.3 or earlier?** Back up `universities.xlsx` and close the old app first. The first launch with no database imports your workbook from the same data folder. It leaves the workbook in place. Future saves go to SQLite.
 
@@ -73,11 +75,41 @@ Multiline fields grow from four to twelve lines, then scroll. Choose **Expand** 
 - Choose **New version** to retain earlier revisions. Select any version to **Preview** a PDF, common image or short text file, or **Save copy** to extract the original bytes.
 - **Unlink** keeps the file in the library. Removing a checklist item leaves its file linked to the program. Purging a program removes its links. **Delete** in Documents immediately removes all versions and links for that document, bypassing the program recycle bin.
 
-### Program comparison
+### Eligibility
 
-Select up to four programs and compare their admission requirements, deadlines, status, fees, scholarships, funding, and research fit. GPA scales and currencies appear alongside their related values.
+Open **Eligibility → Edit profile** to enter your GPA and scale, IELTS, TOEFL and GRE scores. Enable international applicant checks if relevant. Leave unavailable scores blank. Select a program to see the recorded minimum and the reason for each result. Filter by **Checks passed**, **Gap found** or **Needs review**.
 
-Click a program in **Compare → Your shortlist** to select it. Click it again to deselect it. The selection counter shows how many programs you have chosen; click **Compare selected** to display the comparison.
+- A plain numeric minimum can be checked directly. GPA scales must match. The checker leaves missing scores, unclear scales, text such as section minimums and written prerequisites for manual review. Enter test scores and requirements on matching scales.
+- When both IELTS and TOEFL are listed, enable the alternatives option only if the programs accept either test. This preference applies to all programs. Explicitly optional or waived tests are skipped.
+- Results cover the recorded checks only. Verify official admission requirements, score validity, prerequisites and deadlines with the university.
+
+### Financial planning
+
+Open **Budget** and double-click a program, or select it in **Applications** and choose **Plan budget** from the right-click menu.
+
+1. Choose a three-letter currency code and enter the program length in months. When possible the editor suggests numeric amounts from the program form. Check the amount and period before saving. Mixed currencies require manual entry in a common currency.
+2. Enter tuition, living costs, application fees and other expenses. Enter zero for free tuition or housing. Other blank amounts count as zero. Paid fees stay in expenses. Waived fees are excluded. Unpaid fee totals are grouped by currency for the visible programs.
+3. Add scholarship and stipend amounts once each. Set each award to **Confirmed** or **Pending**. Use **Include pending** to see what would change if pending awards came through.
+4. Switch between **First year** (up to 12 months) and **Full program**. One-time items count once in both views. Annual amounts are prorated by month and each line is rounded to two decimal places. Net cost is expenses less included funding, with any surplus shown separately.
+5. Filter by currency or search for programs. **Export CSV** writes the visible saved budgets using the selected period and funding scenario. No exchange rates are downloaded or applied.
+
+Budgets are separate estimates. Changes to the program form do not update a saved budget. Use **Edit budget** to revise it. Duplicating a program starts a fresh estimate. Full backups include budgets, as do program exports in the **Budget Plan** JSON column. The budget report is a summary for review.
+
+### Weighted comparison
+
+Select up to four rows in **Compare** to see admission requirements, eligibility checks, full-program expenses, confirmed funding, net cost and research details. Choose **Weighted comparison** with two to four programs selected. Change the weights to see the ranking and each criterion’s point contribution update. **Save weights** remembers your preferences. **Reset weights** previews the defaults.
+
+| Criterion | Default weight | How the app scores it |
+| --- | ---: | --- |
+| Research fit | 30 | Excellent to Poor scores 100, 75, 50, 25 or 0 |
+| Net cost | 25 | Lowest confirmed net cost gets 100, highest gets 0, with linear interpolation. Ties at equal cost across the selection get 100. |
+| Funding coverage | 20 | Confirmed funding as a percentage of expenses, capped at 100. Zero expenses give no coverage ratio. |
+| Priority | 15 | High, Medium, Low and Backup score 100, 65, 30 and 0 |
+| Document readiness | 10 | Percentage of checked items in Required Documents |
+
+A weight of zero disables a criterion. If any selected program lacks a value, that criterion is excluded for everyone. Mixed currencies exclude net cost. Remaining weights are normalized to 100 points. A dash means the criterion or total could not be scored. Eligibility appears beside the results independently of the weighted score.
+
+Applicant scores and comparison weights are saved in local workspace preferences. They stay outside database backups and spreadsheet exports. Use **Clear fields** and then **Save** in the profile editor to clear the stored scores.
 
 ### Settings and recovery
 
@@ -124,7 +156,7 @@ The requirements file includes PySide6, openpyxl, and PyInstaller. The commands 
 2. Fill in the admission, funding, and research details you have collected, then save the record.
 3. Use **Applications** to search, filter, and update your shortlist.
 4. Open **Board** to change stages or **Calendar** to track tasks and deadlines.
-5. Use **Compare** to evaluate up to four programs together.
+5. Review **Eligibility** and **Budget**, then use **Compare** to evaluate up to four programs together.
 6. Open **Documents** to attach files. Keep a separate full backup from **Data tools**.
 
 ## Data storage
@@ -224,6 +256,10 @@ Publish the setup executable and its checksum as GitHub Release assets. Keep gen
 
 ```text
 university_tracker_qt.py                  Main Qt application and spreadsheet exchange
+tracker_budget.py                         Budget validation, costs and funding projections
+tracker_budget_ui.py                      Budget editor, shortlist costs and CSV report
+tracker_decision.py                       Eligibility rules and weighted scoring
+tracker_decision_ui.py                    Applicant profile, eligibility and comparison views
 tracker_storage.py                        SQLite transactions, migration, backups and document storage
 tracker_documents.py                      Shared document library, previews and expiry alerts
 tracker_details.py                        Expanded editor, checklists, and reader
@@ -240,6 +276,7 @@ installer/
     QUICK_START.txt                      Installed application guide
 tests/
     test_installer_storage.py            Source, portable, and installed storage checks
+    test_decisions.py                    Budget, eligibility, scoring and upgrade workflows
     test_documents.py                    Migration, recovery, links, versions and PDF preview
     test_long_text.py                    Editing, reading, and workbook compatibility checks
     test_workspace.py                    Workspace preferences, search, backups, and recovery

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QSettings, Qt, QTimer, QPoint
+from PySide6.QtCore import QEvent, QSettings, Qt, QTimer, QPoint
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -85,6 +85,9 @@ class PlannerUITests(unittest.TestCase):
             store.records.append(record)
         store.save()
         self.w = tracker.TrackerWindow()
+        # Clean up Qt objects before the interpreter tears down QApplication.
+        self.addCleanup(self.app.sendPostedEvents, None, QEvent.Type.DeferredDelete)
+        self.addCleanup(self.w.deleteLater)
         self.addCleanup(self.w.close)
         self.w.resize(1200, 740)
         self.w.show()

@@ -11,6 +11,17 @@ use the star to mark favorites or the pin to keep them at the top.
 Drag headers to reorder columns. Right-click a header to show or hide columns.
 Use Settings (Ctrl+,) to change the theme, reset columns, or manage backups.
 
+PLANNING
+Drag cards between columns on Board, or select a card and choose Move selected.
+In Calendar, choose Add item for tasks and extra deadlines. Press Ctrl+T to
+review tasks. Show completed lets you reopen items. Removing a task or other
+planner item bypasses the program recycle bin.
+Enable desktop notifications in Settings. The app must be running to send them.
+Export .ics includes all open dated items, notes and configured reminders.
+Import it into another calendar for an all-day snapshot.
+Back up your workbook before switching versions. Older versions may discard
+planner entries when saving.
+
 RECOVERY
 Delete moves programs to the recycle bin. Restore them from the sidebar.
 Before replacing your workbook, the app saves a copy in Excel_Sheets\Backups.

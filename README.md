@@ -4,16 +4,29 @@ A Windows desktop application for organizing university and graduate program app
 
 Your records are stored locally in an Excel workbook. You can use the application without installing Microsoft Excel, and the Windows installer includes Python and the application's dependencies.
 
-**Current version:** 1.2.0
+**Current version:** 1.3.0
 
 ## Features
 
 ### Dashboard
 
-- See totals for tracked programs, applications in progress, accepted offers, and deadlines within the next 14 days.
+- See totals for tracked programs, applications in progress, accepted offers, and open deadlines and dated tasks within the next 14 days.
 - Select a segment in the status chart, a stage in its legend, or a country bar to open matching applications. This clears other shortlist filters.
 - Review overdue and upcoming deadlines in the dashboard's deadline center.
-- Double-click a deadline entry to edit its program.
+- Double-click a row to edit its program or planner item. Choose **Open tasks** or press **Ctrl+T** to review tasks across all programs.
+
+### Calendar, tasks and reminders
+
+- Open **Calendar** and switch between Month, Week, Agenda and Tasks. Choose a day to see its entries. The dots indicate item types and the number shows how many match the current filters.
+- Choose **Add item** or right-click a program in Applications or Board and choose **Add task or date**. Link a task, scholarship, document submission, interview, enrollment, deposit or other deadline to the program. Tasks can have no due date.
+- Edit the primary application deadline from Calendar or the program form. Clear it in the form. Applied, accepted, rejected and withdrawn programs leave the application deadline list. Their separate tasks and milestones stay visible until completed or removed.
+- Choose **Complete** to finish an item. Enable **Show completed** to find it and choose **Reopen**. Removing a planner item bypasses the program recycle bin.
+- In **Settings → Calendar reminders**, enable desktop notifications and choose a default lead time (7 days initially). Choose **Custom** for an individual item, enter 0 for the due date only, or choose **Off**. When running, the app checks once a minute for newly due reminders and sends an alert on the due date. Notification delivery depends on Windows settings. Exiting the app stops notifications.
+- **Export .ics** writes all open dated items, including program names, notes and configured reminders, regardless of the current view or filter. Import this one-time snapshot into another calendar for all-day events. Changes in the tracker require a fresh export.
+
+### Application board
+
+Drag a card between status columns to update the program. Press Escape to cancel a drag. You can also select a card and use **Move selected**, right-click it, or press Space. Double-click a card to edit its program. Use **Jump to stage** to reach a distant column. Cards show task progress. Programs with no status appear under **Not Started**.
 
 ### Application workspace
 
@@ -101,7 +114,7 @@ The requirements file includes PySide6, openpyxl, and PyInstaller. The commands 
 1. Click **Add program** and enter the required **Country**, **University**, and **Program Name** fields.
 2. Fill in the admission, funding, and research details you have collected, then save the record.
 3. Use **Applications** to search, filter, and update your shortlist.
-4. Use **Deadlines** to review outstanding application dates.
+4. Open **Board** to change stages or **Calendar** to track tasks and deadlines.
 5. Use **Compare** to evaluate up to four programs together.
 6. Create workbook backups from **Data tools** as your shortlist develops.
 
@@ -117,7 +130,9 @@ Saved records are grouped into workbook sheets by country. The workbook is creat
 
 Use **Data tools → Open data folder** to find the workbook used by your running copy.
 
-Version 1.2.0 reads earlier workbooks directly. It adds **Favorite** and **Pinned** columns (Yes or blank) and a hidden `_TrackerRecycleBin` sheet when deleted programs exist. Earlier releases may treat deleted programs as active or discard new fields. Back up the workbook before opening it with an older version.
+Version 1.3.0 reads earlier workbooks directly. It stores extra dates and tasks as JSON in **Planner Items**. **Application Reminder Days** stores the primary deadline's custom lead time, with a blank for the default and -1 for off. Each program's planner list must fit in one Excel cell (32,767 characters). Use the app to edit these columns. Backups and restored records include planner data. Duplicating a program starts it with an empty planner list.
+
+The workbook also keeps **Favorite** and **Pinned** columns (Yes or blank) and a hidden `_TrackerRecycleBin` sheet when deleted programs exist. Earlier releases may treat deleted programs as active or discard new fields. Back up the workbook before opening it with an older version.
 
 Checklists use the columns introduced in v1.1.0. **Document Checklist** and **Prerequisite Checklist** store task names, notes, and completion states as JSON. Use the app to edit these columns. Earlier versions may discard them when saving, so make a backup before switching versions. Each text field and each serialized checklist must fit in one Excel cell (32,767 characters).
 
@@ -150,6 +165,7 @@ Use `YYYY-MM-DD` for deadline dates. During import, you can choose to update or 
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+K` | Search all active programs and pages |
+| `Ctrl+T` | Open the Tasks view in Calendar |
 | `Ctrl+,` | Open Settings |
 | `Ctrl+N` | Add a program |
 | `Ctrl+F` | Search applications, or find text in the expanded editor or reader |
@@ -209,6 +225,8 @@ Publish the setup executable and its checksum as GitHub Release assets. Keep gen
 university_tracker_qt.py                  Main Qt application and workbook storage
 tracker_details.py                        Expanded editor, checklists, and reader
 tracker_workspace.py                      Icons, charts, global search, themes, and table preferences
+tracker_planner.py                        Calendar, task editor, and application board
+tracker_schedule.py                       Planner storage, reminder timing, and iCalendar export
 requirements_qt.txt                      Python dependencies
 build_university_tracker_qt.bat           Portable executable builder
 build_university_tracker_installer.bat    Windows installer builder
@@ -221,6 +239,7 @@ tests/
     test_installer_storage.py            Source, portable, and installed storage checks
     test_long_text.py                    Editing, reading, and workbook compatibility checks
     test_workspace.py                    Workspace preferences, search, backups, and recovery
+    test_planner.py                      Calendar, reminders, export, and board interactions
 ```
 
 ## Tests
@@ -231,4 +250,4 @@ With the Python dependencies installed, run:
 python -m unittest discover -s tests -v
 ```
 
-These tests use temporary workbooks and offscreen Qt windows. They cover storage locations, editing and canceling drafts, checklist persistence, reading mode, preview settings, import compatibility, oversized entries, chart filtering, global search, saved preferences and recovery.
+These tests use temporary workbooks and offscreen Qt windows. They cover storage locations, editing and canceling drafts, checklist persistence, reading mode, preview settings, import compatibility, oversized entries, chart filtering, global search, saved preferences, recovery, calendar editing, reminders, export and board moves.

@@ -1,7 +1,7 @@
 ; Compile through build_university_tracker_installer.bat.
 ; Keep AppId unchanged so later versions upgrade the same installation.
 #ifndef AppVersion
-  #define AppVersion "1.2.0"
+  #define AppVersion "1.3.0"
 #endif
 #ifndef AppSource
   #define AppSource AddBackslash(SourcePath) + "..\build_installer\app\UniversityTrackerQt"

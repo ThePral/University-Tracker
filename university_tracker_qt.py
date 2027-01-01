@@ -23,8 +23,10 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListView, QMainWindow,
     QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
     QTabWidget, QTableWidget, QTableWidgetItem, QListWidget, QListWidgetItem,
-    QSplitter, QTextBrowser, QTextEdit, QToolButton, QVBoxLayout, QWidget,
+    QCheckBox, QSpinBox, QSystemTrayIcon, QSplitter, QTextBrowser, QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
+from tracker_schedule import PLANNER_FIELDS, reminder_batch, schedule, validate_plan
+from tracker_planner import Board, Planner, PlannerDateEdit, PLANNER_STYLE, PLANNER_DARK
 from tracker_workspace import ColumnLayout, DARK_STYLE, Distribution, QuickSearch, WORKSPACE_STYLE, icon
 from tracker_details import (
     CELL_LIMIT, CHECKLISTS, DETAIL_STYLE, ExpandedEditor, GrowingText, ProgramReader,
@@ -32,7 +34,7 @@ from tracker_details import (
 )
 
 APP_NAME = "University Tracker"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 FLAGS = ("Favorite", "Pinned")
 TRASH_SHEET = "_TrackerRecycleBin"
 DELETED = "Deleted at"
@@ -53,7 +55,7 @@ HEADERS = [
     "Monthly / Annual Stipend", "Stipend Currency", "Estimated Living Cost",
     "Living Cost Currency", "Other Funding Conditions", "Application Portal", "Research Areas",
     "Potential Supervisors", "Research Fit", "University Ranking", "Priority",
-    "Application Status", "Deadline Reminder", "Notes", "Last Checked", *CHECKLISTS.values(), *FLAGS,
+    "Application Status", "Deadline Reminder", "Notes", "Last Checked", *CHECKLISTS.values(), *FLAGS, *PLANNER_FIELDS,
 ]
 GROUPS = {
     "University": ["Country", "University", "City", "University Type", "University Website",
@@ -239,6 +241,7 @@ def record_key(record: dict) -> tuple[str, str, str]:
 
 
 def validate_cells(record):
+    validate_plan(record)
     for name, value in record.items():
         if isinstance(value, str) and len(value) > CELL_LIMIT:
             raise ValueError(f"{name} exceeds Excel’s {CELL_LIMIT:,}-character limit. Please shorten it.")
@@ -507,7 +510,7 @@ class RecordDialog(QDialog):
         self.setMinimumSize(760, 540)
         self.resize(840, 700)
         self.fields: dict[str, QWidget] = {}
-        self.flags = {key: (record or {}).get(key, "") for key in FLAGS}
+        self.metadata = {key: (record or {}).get(key, "") for key in (*FLAGS, *PLANNER_FIELDS)}
         self.checklists = {key: (record or {}).get(key, "") for key in CHECKLISTS.values()}
         self.check_buttons = {}
         outer = QVBoxLayout(self)
@@ -612,7 +615,7 @@ class RecordDialog(QDialog):
             widget.setText(value)
 
     def values(self) -> dict:
-        result = {**self.flags, **self.checklists}
+        result = {**self.metadata, **self.checklists}
         for header, widget in self.fields.items():
             if header == "Application Deadline":
                 result[header] = widget.value()
@@ -650,6 +653,7 @@ class TrackerWindow(QMainWindow):
         self.dark = False
         self.filtered: list[tuple[int, dict]] = []
         self.current_page = "Dashboard"
+        self.events = []
         self.setWindowTitle(APP_NAME)
         self.setMinimumSize(1100, 680)
         self.resize(1510, 960)
@@ -661,6 +665,7 @@ class TrackerWindow(QMainWindow):
         QApplication.styleHints().colorSchemeChanged.connect(self.apply_theme)
         self.refresh_all()
         self.navigate("Dashboard")
+        self.configure_reminders()
         self.statusBar().showMessage(f"Ready · workbook: {self.store.path}")
 
     def _build_shell(self):
@@ -672,7 +677,7 @@ class TrackerWindow(QMainWindow):
         sidebar.setObjectName("sidebar")
         side = QVBoxLayout(sidebar)
         side.setContentsMargins(12, 22, 12, 18)
-        side.setSpacing(8)
+        side.setSpacing(5)
         brand_row = QHBoxLayout()
         self.brand = QLabel("UNI TRACKER")
         self.brand.setObjectName("brand")
@@ -685,9 +690,10 @@ class TrackerWindow(QMainWindow):
         self.tagline = QLabel("APPLICATION PLANNER")
         self.tagline.setObjectName("sideTagline")
         side.addWidget(self.tagline)
-        side.addSpacing(18)
+        side.addSpacing(10)
         self.nav_buttons = {}
-        for name in ("Dashboard", "Applications", "Deadlines", "Compare", "Data tools", "Recycle bin", "Settings"):
+        for name in ("Dashboard", "Applications", "Board", "Calendar", "Deadlines",
+                     "Compare", "Data tools", "Recycle bin", "Settings"):
             if name == "Data tools":
                 side.addSpacing(12)
             nav = button("", lambda _, page=name: self.navigate(page), "navButton")
@@ -869,6 +875,10 @@ class TrackerWindow(QMainWindow):
         row.addWidget(button("Reset table columns", self.reset_columns))
         look.addLayout(row)
 
+        reminders = card("Calendar reminders", "Get an alert when an open item enters its reminder window "
+                         "and again on the due date. The app must be running.")
+        self._build_reminders(reminders)
+
         protection = card("Automatic backups", "Keep a copy of the previous workbook before saving changes. "
                           "Daily backups capture the first change of each day. Older automatic copies rotate on the next backup.")
         policy = QHBoxLayout()
@@ -898,6 +908,104 @@ class TrackerWindow(QMainWindow):
                          "columns. Press Ctrl+K to find any active program or open a page.")
         workspace.addWidget(plain_label(f"{APP_NAME}  ·  Version {APP_VERSION}", "detailSubtitle"))
         layout.addStretch()
+
+    @staticmethod
+    def new_date_picker():
+        picker = PlannerDateEdit()
+        picker.setObjectName("plannerDate")
+        picker.setCalendarPopup(True)
+        picker.setMinimumDate(QDate(1900, 1, 1))
+        picker.setMaximumDate(QDate(9998, 12, 31))
+        picker.calendarWidget().setObjectName("deadlineCalendar")
+        picker.calendarWidget().setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
+        picker.calendarWidget().setMinimumSize(330, 260)
+        return picker
+
+    def _build_reminders(self, box):
+        controls = QHBoxLayout()
+        self.desktop_alerts = QCheckBox("Desktop notifications")
+        self.desktop_alerts.setChecked(self.preferences.value("desktopAlerts", False, type=bool))
+        self.lead_days = QSpinBox()
+        self.lead_days.setRange(0, 365)
+        self.lead_days.setKeyboardTracking(False)
+        self.lead_days.setSuffix(" days before")
+        self.lead_days.setSpecialValueText("On due date")
+        self.lead_days.setValue(self.preferences.value("leadDays", 7, type=int))
+        self.lead_days.setAccessibleName("Default reminder")
+        controls.addWidget(self.desktop_alerts)
+        controls.addStretch()
+        controls.addWidget(QLabel("Default reminder"))
+        controls.addWidget(self.lead_days)
+        box.addLayout(controls)
+        self.alert_hint = plain_label("", "hint")
+        box.addWidget(self.alert_hint)
+        self.tray = QSystemTrayIcon(self.windowIcon(), self)
+        self.tray.setToolTip(APP_NAME)
+        self.tray.messageClicked.connect(self.show_agenda)
+        self.tray.activated.connect(self.tray_activated)
+        self.desktop_alerts.toggled.connect(self.configure_reminders)
+        self.lead_days.valueChanged.connect(self.configure_reminders)
+        self.current_day = date.today()
+        self.reminder_timer = QTimer(self)
+        self.reminder_timer.timeout.connect(self.check_reminders)
+        self.reminder_timer.start(60000)
+
+    def show_agenda(self):
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        self.navigate("Calendar")
+        self.planner.view.setCurrentText("Agenda")
+        self.planner.type_filter.setCurrentIndex(0)
+        self.planner.include_done.setChecked(False)
+        self.planner.refresh()
+
+    def tray_activated(self, reason):
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.show_agenda()
+
+    def configure_reminders(self, *_):
+        enabled = self.desktop_alerts.isChecked()
+        self.preferences.setValue("desktopAlerts", enabled)
+        self.preferences.setValue("leadDays", self.lead_days.value())
+        supported = QSystemTrayIcon.isSystemTrayAvailable() and QSystemTrayIcon.supportsMessages()
+        self.tray.setVisible(enabled and supported)
+        if enabled and not supported:
+            self.alert_hint.setText("Desktop alerts are unavailable here. Use the agenda or export a calendar.")
+        else:
+            self.alert_hint.setText("Exported calendars use the same lead times. Set custom reminders in Calendar.")
+        if enabled and supported:
+            self.check_reminders()
+
+    def check_reminders(self):
+        today = date.today()
+        if today != self.current_day:
+            self.current_day = today
+            self.refresh_dashboard()
+            self.refresh_deadlines()
+            self.planner.refresh()
+            self.refresh_applications()
+        if not self.tray.isVisible():
+            return
+        previous = self.preferences.value("sentReminders", [], type=list)
+        sent = {key for key in previous if isinstance(key, str) and key.count("|") == 3
+                and key.split("|")[1] >= today.isoformat()}
+        batch = reminder_batch(self.events, today, self.lead_days.value(), sent)
+        if batch:
+            lines = [f"{e.title} · {self.store.records[e.index]['University']} · {e.due:%d %b}"
+                     for e in list(batch.values())[:3]]
+            if len(batch) > 3:
+                lines.append(f"+ {len(batch)-3} more in Calendar")
+            self.tray.showMessage(APP_NAME, "\n".join(lines), QSystemTrayIcon.MessageIcon.Information, 10000)
+            sent.update(batch)
+        if batch or len(sent) != len(previous):
+            self.preferences.setValue("sentReminders", sorted(sent))
+
+    def closeEvent(self, event):
+        self.reminder_timer.stop()
+        self.tray.hide()
+        super().closeEvent(event)
 
     def show_backups(self):
         try:
@@ -952,7 +1060,8 @@ class TrackerWindow(QMainWindow):
         self.dark = theme == "Dark" or (theme == "System" and
                                        QApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark)
         self.setProperty("dark", self.dark)
-        self.setStyleSheet(STYLESHEET + WORKSPACE_STYLE + (DARK_STYLE if self.dark else ""))
+        self.setStyleSheet(STYLESHEET + WORKSPACE_STYLE + PLANNER_STYLE +
+                           (DARK_STYLE + PLANNER_DARK if self.dark else ""))
         for combo in self.findChildren(ElegantComboBox):
             combo.set_popup_theme()
         palette = self.compare_list.palette()
@@ -979,7 +1088,16 @@ class TrackerWindow(QMainWindow):
         self._build_compare(self.pages["Compare"].layout())
         self._build_tools(self.pages["Data tools"].layout())
         self._build_bin(self.pages["Recycle bin"].layout())
-        self._build_settings(self.pages["Settings"].layout())
+        self.planner = Planner(self)
+        self.board = Board(self, STAGES)
+        self.pages["Calendar"].layout().addWidget(self.planner)
+        self.pages["Board"].layout().addWidget(self.board)
+        settings = QScrollArea()
+        settings.setWidgetResizable(True)
+        content = QWidget()
+        self._build_settings(QVBoxLayout(content))
+        settings.setWidget(content)
+        self.pages["Settings"].layout().addWidget(settings)
 
     def _build_dashboard(self, layout):
         cards = QGridLayout()
@@ -1023,9 +1141,14 @@ class TrackerWindow(QMainWindow):
         deadline_card.setObjectName("panel")
         deadline_layout = QVBoxLayout(deadline_card)
         deadline_layout.setContentsMargins(20, 18, 20, 18)
-        deadline_layout.addWidget(self._section_title("Deadline center", "Overdue and upcoming applications"))
-        self.dashboard_table = self._table(["DUE", "UNIVERSITY", "PROGRAM", "STATUS", "DAYS"])
-        self.columns[self.dashboard_table] = ColumnLayout(self.dashboard_table, self.preferences, "dashboard")
+        heading = QHBoxLayout()
+        heading.addWidget(self._section_title("Deadline center", "Open items due within 60 days and overdue items"), 1)
+        self.task_link = button("Tasks", self.show_tasks)
+        heading.addWidget(self.task_link)
+        heading.addWidget(button("Calendar", lambda: self.navigate("Calendar")))
+        deadline_layout.addLayout(heading)
+        self.dashboard_table = self._table(["DUE", "UNIVERSITY", "PROGRAM", "STATUS", "DAYS", "ITEM"])
+        self.columns[self.dashboard_table] = ColumnLayout(self.dashboard_table, self.preferences, "dashboard13")
         self.dashboard_table.cellDoubleClicked.connect(self._open_table_record)
         deadline_layout.addWidget(self.dashboard_table, 1)
         layout.addWidget(deadline_card, 3)
@@ -1179,15 +1302,15 @@ class TrackerWindow(QMainWindow):
         dialog.deleteLater()
 
     def _build_deadlines(self, layout):
-        intro = QLabel("Deadlines that need attention, sorted from soonest to latest.")
+        intro = QLabel("Open deadlines and dated tasks, sorted by date. Double-click an item to edit it.")
         intro.setObjectName("hint")
         layout.addWidget(intro)
         panel = QFrame()
         panel.setObjectName("panel")
         box = QVBoxLayout(panel)
         box.setContentsMargins(12, 12, 12, 12)
-        self.deadline_table = self._table(["DUE DATE", "DAYS", "UNIVERSITY", "PROGRAM", "COUNTRY", "STATUS", "REMINDER"])
-        self.columns[self.deadline_table] = ColumnLayout(self.deadline_table, self.preferences, "deadlines")
+        self.deadline_table = self._table(["DUE DATE", "DAYS", "UNIVERSITY", "PROGRAM", "COUNTRY", "STATUS", "REMINDER", "ITEM"])
+        self.columns[self.deadline_table] = ColumnLayout(self.deadline_table, self.preferences, "deadlines13")
         self.deadline_table.cellDoubleClicked.connect(self._open_table_record)
         box.addWidget(self.deadline_table)
         layout.addWidget(panel, 1)
@@ -1315,7 +1438,7 @@ class TrackerWindow(QMainWindow):
         return widget
 
     def _install_shortcuts(self):
-        for sequence, callback in (("Ctrl+K", self.quick_search), ("Ctrl+,", lambda: self.navigate("Settings")),
+        for sequence, callback in (("Ctrl+T", self.show_tasks), ("Ctrl+K", self.quick_search), ("Ctrl+,", lambda: self.navigate("Settings")),
                                    ("Ctrl+N", self.add_record), ("Ctrl+E", self.export_csv),
                                    ("Ctrl+I", self.import_csv), ("Ctrl+D", self.duplicate_record),
                                    ("Delete", lambda: self.delete_records() if self.current_page == "Applications"
@@ -1325,17 +1448,23 @@ class TrackerWindow(QMainWindow):
             action.triggered.connect(callback)
             self.addAction(action)
 
+    def show_tasks(self):
+        self.navigate("Calendar")
+        self.planner.view.setCurrentText("Tasks")
+
     def navigate(self, page: str):
         self.current_page = page
         self.stack.setCurrentWidget(self.pages[page])
         self.page_title.setText(page)
         subtitles = {"Dashboard": "Your shortlist, progress and upcoming deadlines",
                      "Applications": "Search, sort, and manage your program shortlist",
+                     "Board": "Drag cards between stages to update application status",
+                     "Calendar": "Plan tasks, applications and other important dates",
                      "Deadlines": "Stay ahead of important application dates",
                      "Compare": "Make informed choices side by side",
                      "Data tools": "Import, export, back up, and manage your workbook",
                      "Recycle bin": "Restore deleted programs or remove them from this workbook",
-                     "Settings": "Appearance, tables and automatic backups"}
+                     "Settings": "Appearance, reminders, tables and automatic backups"}
         self.page_subtitle.setText(subtitles[page])
         for name, button in self.nav_buttons.items():
             button.setChecked(name == page)
@@ -1343,6 +1472,8 @@ class TrackerWindow(QMainWindow):
             self.refresh_applications()
         elif page == "Compare":
             self.refresh_compare_choices()
+        elif page == "Board":
+            self.board.refresh()
 
     def open_breakdown(self, field, value):
         self.search.clear()
@@ -1530,41 +1661,49 @@ class TrackerWindow(QMainWindow):
         self.stat_values["active"].setText(str(sum(1 for r in records if r.get("Application Status") in
                                                      ("Researching", "Preparing Documents", "Ready to Apply", "Interview", "Waitlisted"))))
         self.stat_values["accepted"].setText(str(sum(1 for r in records if r.get("Application Status") == "Accepted")))
-        self.stat_values["upcoming"].setText(str(sum(1 for r in records if (d := parse_deadline(r.get("Application Deadline")))
-                                                       and 0 <= (d - today).days <= 14 and r.get("Application Status") not in TERMINAL)))
+        self.stat_values["upcoming"].setText(str(sum(1 for e in self.events if not e.done and e.due
+                                                       and 0 <= (e.due - today).days <= 14)))
+        count = sum(e.kind == "Task" and not e.done for e in self.events)
+        self.task_link.setText(f"Open tasks  ·  {count}")
         self.stage_chart.populate([r.get("Application Status", "") for r in records])
         self.country_chart.populate([r.get("Country", "") for r in records])
-        deadlines = []
-        for index, record in enumerate(records):
-            due = parse_deadline(record.get("Application Deadline"))
-            if due and record.get("Application Status") not in TERMINAL:
-                days = (due - today).days
-                if days <= 60:
-                    deadlines.append((due, index, record, days))
-        deadlines.sort(key=lambda item: item[0])
         dashboard_rows = []
-        for due, index, record, days in deadlines[:12]:
-            dashboard_rows.append(([due.strftime("%b %d, %Y"), record.get("University", ""),
-                                    record.get("Program Name", ""), record.get("Application Status", "Not Started"),
-                                    "Overdue" if days < 0 else f"{days}d"], index))
+        dashboard_events = []
+        for event in self.events:
+            if event.done or not event.due:
+                continue
+            days = (event.due - today).days
+            if days > 60 or len(dashboard_rows) >= 12:
+                break
+            record = records[event.index]
+            dashboard_events.append(event)
+            dashboard_rows.append(([event.due.strftime("%b %d, %Y"), record.get("University", ""),
+                                    record.get("Program Name", ""), record.get("Application Status") or "Not Started",
+                                    "Overdue" if days < 0 else f"{days}d", event.title], event.index))
         self._fill_table(self.dashboard_table, dashboard_rows)
+        self.attach_events(self.dashboard_table, dashboard_events)
         self.sidebar_count.setText(f"{len(records)} PROGRAM{'S' if len(records) != 1 else ''} TRACKED")
 
     def refresh_deadlines(self):
         today = date.today()
-        items = []
-        for index, record in enumerate(self.store.records):
-            due = parse_deadline(record.get("Application Deadline"))
-            if due and record.get("Application Status") not in TERMINAL:
-                items.append((due, index, record))
-        items.sort(key=lambda item: item[0])
         rows = []
-        for due, index, record in items:
-            days = (due - today).days
-            rows.append(([due.strftime("%Y-%m-%d"), "Overdue" if days < 0 else f"{days} days",
+        dated_events = []
+        for event in self.events:
+            if event.done or not event.due:
+                continue
+            record = self.store.records[event.index]
+            days = (event.due - today).days
+            dated_events.append(event)
+            rows.append(([event.due.isoformat(), "Overdue" if days < 0 else f"{days} days",
                           record.get("University", ""), record.get("Program Name", ""), record.get("Country", ""),
-                          record.get("Application Status", "Not Started"), record.get("Deadline Reminder", "")], index))
+                          record.get("Application Status") or "Not Started", event.notes, event.title], event.index))
         self._fill_table(self.deadline_table, rows)
+        self.attach_events(self.deadline_table, dated_events)
+
+    @staticmethod
+    def attach_events(table, events):
+        for row, event in enumerate(events):
+            table.item(row, 0).setData(Qt.ItemDataRole.UserRole + 1, event)
 
     def refresh_compare_choices(self):
         selected_keys = {
@@ -1668,6 +1807,10 @@ class TrackerWindow(QMainWindow):
         table.resizeRowsToContents()
 
     def refresh_all(self):
+        self.events, errors = schedule(self.store.records, parse_deadline, TERMINAL)
+        self.planner.update_events(self.events, errors)
+        if self.current_page == "Board":
+            self.board.refresh()
         self.refresh_dashboard()
         self._refresh_country_choices()
         self.refresh_applications()
@@ -1687,12 +1830,18 @@ class TrackerWindow(QMainWindow):
             return
         index = cell.data(Qt.ItemDataRole.UserRole)
         if isinstance(index, int) and index < len(self.store.records):
-            self._edit_index(index)
+            event = cell.data(Qt.ItemDataRole.UserRole + 1)
+            if event.key:
+                self.planner.open_editor(event)
+            else:
+                self._edit_index(index)
 
     def _application_context_menu(self, position):
         menu = QMenu(self)
         view_action = menu.addAction("View details")
         view_action.setEnabled(len(self._selected_pairs()) == 1)
+        plan_action = menu.addAction("Add task or date")
+        plan_action.setEnabled(len(self._selected_pairs()) == 1)
         edit_action = menu.addAction("Edit selected")
         duplicate_action = menu.addAction("Duplicate selected")
         flag_actions = {menu.addAction(control.icon(), control.toolTip()): flag
@@ -1705,6 +1854,8 @@ class TrackerWindow(QMainWindow):
         chosen = menu.exec(self.application_table.viewport().mapToGlobal(position))
         if chosen == view_action:
             self.view_details()
+        elif chosen == plan_action:
+            self.planner.open_editor(program_index=self._selected_pairs()[0][0])
         elif chosen == edit_action:
             self.edit_record()
         elif chosen == duplicate_action:
@@ -1740,7 +1891,7 @@ class TrackerWindow(QMainWindow):
 
     def _replace_record(self, index: int, item: dict):
         item["Last Checked"] = item.get("Last Checked") or date.today().isoformat()
-        for key in FLAGS:
+        for key in (*FLAGS, *PLANNER_FIELDS):
             item[key] = self.store.records[index].get(key, "")
         self.store.records[index] = item
         self._save_refresh("Program updated")
@@ -1757,7 +1908,7 @@ class TrackerWindow(QMainWindow):
             if QMessageBox.question(self, "Possible duplicate", "Another matching university/program exists. Update that record instead?") != QMessageBox.StandardButton.Yes:
                 return
             index = duplicate
-            for key in FLAGS:
+            for key in (*FLAGS, *PLANNER_FIELDS):
                 item[key] = self.store.records[index].get(key, "")
         item["Last Checked"] = date.today().isoformat()
         self.store.records[index] = item
@@ -1777,7 +1928,7 @@ class TrackerWindow(QMainWindow):
             return
         copy = dict(selected[0][1])
         copy["Last Checked"] = ""
-        copy.update(dict.fromkeys(FLAGS, ""))
+        copy.update(dict.fromkeys((*FLAGS, *PLANNER_FIELDS), ""))
         dialog = RecordDialog(self, copy)
         dialog.setWindowTitle("Duplicate program")
         if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -1819,6 +1970,7 @@ class TrackerWindow(QMainWindow):
             QMessageBox.critical(self, "Could not save", str(exc))
             return False
         self.refresh_all()
+        self.check_reminders()
         self.statusBar().showMessage(f"{message} · saved", 6000)
         return True
 

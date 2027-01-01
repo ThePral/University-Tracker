@@ -13,6 +13,10 @@ from PySide6.QtWidgets import (
 
 # All paths share a 24-unit view box. Rasterize at multiple scales for Qt's high-DPI icons.
 PATHS = {
+    "Board": "M3 4h5v15H3z M10 4h5v10h-5z M17 4h5v13h-5z",
+    "Calendar": "M3 5h18v16H3z M7 3v4 M17 3v4 M3 10h18 M8 15l3 3 5-5",
+    "pending": "M3 4h18v16H3z",
+    "task": "M3 4h18v16H3z M7 12l3 3 7-7",
     "cap": "M2 9l10-5 10 5-10 5z M6 11v6q6 5 12 0v-6 M22 9v7",
     "Dashboard": "M3 3h7v10H3z M14 3h7v6h-7z M3 17h7v4H3z M14 13h7v8h-7z",
     "Applications": "M6 3h10l4 4v14H6z M15 3v5h5 M10 12h6 M10 16h6",
